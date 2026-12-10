@@ -91,7 +91,7 @@ void SingleTremoloAudioProcessorEditor::paint(juce::Graphics& g) {
     lookAndFeel.drawEndcheek(g, bounds.withTrimmedLeft(bounds.getWidth() - static_cast<float>(kEndcheekWidth)), false);
 
     // Header text
-    const auto headerArea = bounds.reduced(static_cast<float>(kEndcheekWidth + 16), 12.0f).removeFromTop(34.0f);
+    auto headerArea = bounds.reduced(static_cast<float>(kEndcheekWidth + 16), 12.0f).removeFromTop(34.0f);
     g.setColour(juce::Colour(0xfff1f5f9));
     g.setFont(juce::FontOptions(17.0f, juce::Font::bold));
     g.drawText(theme.pluginTitle, headerArea.removeFromTop(20.0f), juce::Justification::centredLeft);
