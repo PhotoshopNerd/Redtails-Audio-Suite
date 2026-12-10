@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "SingleSuiteTheme.h"
 #include <cmath>
+#include <algorithm>
 
 namespace SingleSuite {
 
@@ -21,13 +22,11 @@ public:
 
     const PluginTheme& getTheme() const noexcept { return theme; }
 
-    // Procedural textured endcheek renderer (zero image assets required)
     void drawEndcheek(juce::Graphics& g, juce::Rectangle<float> area, bool isLeft) const {
         g.saveState();
         g.reduceClipRegion(area.toNearestInt());
 
         const auto base = theme.endcheekBase;
-        // Base bevel gradient
         juce::ColourGradient grad(
             base.brighter(0.18f), isLeft ? area.getX() : area.getRight(), area.getY(),
             base.darker(0.35f),   isLeft ? area.getRight() : area.getX(), area.getBottom(),
@@ -37,7 +36,6 @@ public:
 
         switch (theme.endcheekStyle) {
             case EndcheekStyle::WalnutWood: {
-                // Organic vertical woodgrain fibers
                 for (int i = 0; i < 24; ++i) {
                     const float x = area.getX() + (area.getWidth() * static_cast<float>(i) / 24.0f);
                     juce::Path grain;
@@ -52,7 +50,6 @@ public:
                 break;
             }
             case EndcheekStyle::BrushedAluminum: {
-                // Fine horizontal brushed metal striations
                 for (float y = area.getY(); y < area.getBottom(); y += 2.0f) {
                     const float alpha = 0.04f + 0.06f * std::abs(std::sin(y * 0.37f));
                     g.setColour(juce::Colours::white.withAlpha(alpha));
@@ -61,7 +58,6 @@ public:
                 break;
             }
             case EndcheekStyle::CarbonWeave: {
-                // Diagonal twill weave pattern
                 g.setColour(juce::Colours::white.withAlpha(0.06f));
                 for (float y = area.getY(); y < area.getBottom(); y += 6.0f) {
                     for (float x = area.getX(); x < area.getRight(); x += 6.0f) {
@@ -72,7 +68,6 @@ public:
                 break;
             }
             case EndcheekStyle::TolexLeather: {
-                // Pebbled amp-cabinet texture
                 juce::Random rng(isLeft ? 104729 : 1299709);
                 for (int i = 0; i < 160; ++i) {
                     const float px = area.getX() + rng.nextFloat() * area.getWidth();
@@ -84,7 +79,6 @@ public:
                 break;
             }
             case EndcheekStyle::HammeredBrass: {
-                // Subtle hammered dimples
                 juce::Random rng(isLeft ? 4242 : 8484);
                 for (int i = 0; i < 45; ++i) {
                     const float px = area.getX() + rng.nextFloat() * area.getWidth();
@@ -98,7 +92,6 @@ public:
                 break;
             }
             case EndcheekStyle::AnodizedSlate: {
-                // Matte micro-grain with accent pinstripe
                 g.setColour(theme.accentColor.withAlpha(0.35f));
                 const float stripeX = isLeft ? area.getRight() - 3.0f : area.getX() + 2.0f;
                 g.fillRect(stripeX, area.getY() + 12.0f, 1.5f, area.getHeight() - 24.0f);
@@ -106,7 +99,6 @@ public:
             }
         }
 
-        // Inner shadow & rack screw accents
         g.setColour(juce::Colours::black.withAlpha(0.45f));
         const float edgeX = isLeft ? area.getRight() - 1.5f : area.getX();
         g.fillRect(edgeX, area.getY(), 1.5f, area.getHeight());
@@ -133,20 +125,17 @@ public:
         const auto centre = bounds.getCentre();
         const float angle = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
 
-        // Background track arc
         const float arcRadius = radius - 3.0f;
         juce::Path bgArc;
         bgArc.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
         g.setColour(juce::Colour(0xff252932));
         g.strokePath(bgArc, juce::PathStrokeType(3.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-        // Active value arc
         juce::Path valArc;
         valArc.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f, rotaryStartAngle, angle, true);
         g.setColour(slider.isEnabled() ? theme.accentColor : theme.accentColor.withAlpha(0.35f));
         g.strokePath(valArc, juce::PathStrokeType(3.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-        // Knob cap with subtle metallic gradient
         const float capR = radius * 0.72f;
         juce::ColourGradient capGrad(juce::Colour(0xff343944), centre.x, centre.y - capR,
                                      juce::Colour(0xff191c22), centre.x, centre.y + capR, false);
@@ -156,7 +145,6 @@ public:
         g.setColour(juce::Colour(0xff4a5160).withAlpha(0.55f));
         g.drawEllipse(centre.x - capR, centre.y - capR, capR * 2.0f, capR * 2.0f, 1.0f);
 
-        // Indicator pointer
         juce::Path pointer;
         const float pLen = capR * 0.62f;
         pointer.addRoundedRectangle(-1.5f, -capR + 3.0f, 3.0f, pLen, 1.5f);

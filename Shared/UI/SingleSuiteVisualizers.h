@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <algorithm>
 
 namespace SingleSuite {
 
@@ -32,13 +33,13 @@ private:
     std::atomic<int> readIndex{ 0 };
 };
 
-// Reusable scrolling wave / envelope visualizer (used by Tremolo, Vibrato, Comp, etc.)
+// Scrolling wave / modulation visualizer (Tremolo, Vibrato, Chorus, Flanger, Phaser)
 class WaveScopeVisualizer : public juce::Component, private juce::Timer {
 public:
     WaveScopeVisualizer(VisualizerFIFO& audioFifo, VisualizerFIFO& modFifo, juce::Colour accent)
         : audioSource(audioFifo), modSource(modFifo), accentColour(accent) {
         audioHistory.fill(0.0f);
-        modHistory.fill(1.0f);
+        modHistory.fill(0.5f);
         startTimerHz(45);
     }
 
@@ -49,7 +50,6 @@ public:
         g.setColour(juce::Colour(0xff101217));
         g.fillRoundedRectangle(bounds, 8.0f);
 
-        // Subtle grid
         g.setColour(juce::Colour(0xff232732));
         g.drawHorizontalLine(static_cast<int>(bounds.getCentreY()), bounds.getX() + 6.0f, bounds.getRight() - 6.0f);
         g.drawRoundedRectangle(bounds, 8.0f, 1.0f);
@@ -59,7 +59,6 @@ public:
         const float x0 = bounds.getX() + 6.0f;
         const float yMid = bounds.getCentreY();
 
-        // Draw audio amplitude envelope fill
         juce::Path envPath;
         envPath.startNewSubPath(x0, yMid);
         for (int i = 0; i < kHistorySize; ++i) {
@@ -78,7 +77,6 @@ public:
         g.setColour(accentColour.withAlpha(0.22f));
         g.fillPath(envPath);
 
-        // Draw modulation / gain curve overlay
         juce::Path modPath;
         for (int i = 0; i < kHistorySize; ++i) {
             const int idx = (head + i) % kHistorySize;
@@ -102,7 +100,7 @@ private:
             audioHistory[static_cast<size_t>(head)] = val;
             updated = true;
         }
-        float mVal = 1.0f;
+        float mVal = 0.5f;
         while (modSource.pop(mVal)) {
             modHistory[static_cast<size_t>(head)] = mVal;
             updated = true;
@@ -119,6 +117,94 @@ private:
     std::array<float, kHistorySize> audioHistory{};
     std::array<float, kHistorySize> modHistory{};
     int head = 0;
+};
+
+// Decaying echo tap bar visualizer (Delay & Echo)
+class EchoTapVisualizer : public juce::Component, private juce::Timer {
+public:
+    EchoTapVisualizer(VisualizerFIFO& audioFifo,
+                      std::atomic<float>& delayMsAtom,
+                      std::atomic<float>& feedbackAtom,
+                      std::atomic<bool>& pingPongAtom,
+                      juce::Colour accent)
+        : audioSource(audioFifo),
+          delayMsRef(delayMsAtom),
+          feedbackRef(feedbackAtom),
+          pingPongRef(pingPongAtom),
+          accentColour(accent) {
+        startTimerHz(45);
+    }
+
+    ~EchoTapVisualizer() override { stopTimer(); }
+
+    void paint(juce::Graphics& g) override {
+        const auto bounds = getLocalBounds().toFloat().reduced(1.0f);
+        g.setColour(juce::Colour(0xff101217));
+        g.fillRoundedRectangle(bounds, 8.0f);
+
+        g.setColour(juce::Colour(0xff232732));
+        g.drawHorizontalLine(static_cast<int>(bounds.getCentreY()), bounds.getX() + 6.0f, bounds.getRight() - 6.0f);
+        g.drawRoundedRectangle(bounds, 8.0f, 1.0f);
+
+        const float x0 = bounds.getX() + 14.0f;
+        const float w  = bounds.getWidth() - 28.0f;
+        const float yMid = bounds.getCentreY();
+        const float maxHalfH = (bounds.getHeight() - 18.0f) * 0.5f;
+
+        const float delayMs = std::clamp(delayMsRef.load(std::memory_order_relaxed), 20.0f, 1200.0f);
+        const float fb      = std::clamp(feedbackRef.load(std::memory_order_relaxed), 0.0f, 0.95f);
+        const bool  pp      = pingPongRef.load(std::memory_order_relaxed);
+        const float level   = 0.35f + 0.65f * smoothedLevel;
+
+        // Time window represents 2400 ms across the display
+        constexpr float windowMs = 2400.0f;
+
+        // Dry impulse bar on the left
+        const float dryH = maxHalfH * level;
+        g.setColour(juce::Colour(0xffe2e8f0).withAlpha(0.8f));
+        g.fillRoundedRectangle(x0 - 2.0f, yMid - dryH, 4.0f, dryH * 2.0f, 2.0f);
+
+        // Decaying echo tap bars
+        float amp = std::max(0.15f, fb) * level;
+        for (int tap = 1; tap <= 16; ++tap) {
+            const float tMs = delayMs * static_cast<float>(tap);
+            if (tMs > windowMs || amp < 0.03f)
+                break;
+
+            const float tx = x0 + (tMs / windowMs) * w;
+            const float barH = maxHalfH * amp;
+
+            g.setColour(accentColour.withAlpha(std::clamp(amp + 0.2f, 0.15f, 1.0f)));
+            if (pp) {
+                // Alternating L (up) and R (down) for Ping-Pong visualization
+                if (tap % 2 == 1)
+                    g.fillRoundedRectangle(tx - 2.0f, yMid - barH, 4.0f, barH, 2.0f);
+                else
+                    g.fillRoundedRectangle(tx - 2.0f, yMid, 4.0f, barH, 2.0f);
+            } else {
+                g.fillRoundedRectangle(tx - 2.0f, yMid - barH, 4.0f, barH * 2.0f, 2.0f);
+            }
+            amp *= fb;
+        }
+    }
+
+private:
+    void timerCallback() override {
+        float peak = 0.0f;
+        float val = 0.0f;
+        while (audioSource.pop(val))
+            peak = std::max(peak, val);
+
+        smoothedLevel = std::max(peak, smoothedLevel * 0.86f);
+        repaint();
+    }
+
+    VisualizerFIFO& audioSource;
+    std::atomic<float>& delayMsRef;
+    std::atomic<float>& feedbackRef;
+    std::atomic<bool>& pingPongRef;
+    juce::Colour accentColour;
+    float smoothedLevel = 0.0f;
 };
 
 } // namespace SingleSuite

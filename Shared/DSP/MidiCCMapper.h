@@ -5,13 +5,13 @@
 
 namespace SingleSuite {
 
-// Standardized MIDI CC mapper shared across the entire Single-Suite.
+// Standardized MIDI CC mapper shared across the entire Redtails Audio Suite.
 // Default convention:
-//   CC 1  (Mod Wheel)   -> Primary Macro 1
-//   CC 74 (Brightness)  -> Primary Macro 2
+//   CC 1  (Mod Wheel)   -> Primary Knob 1
+//   CC 74 (Brightness)  -> Primary Knob 2
 //   CC 91 (FX Send)     -> Wet/Dry Mix
-//   CC 64 (Sustain)     -> Hold / Bypass / Freeze toggle
-//   CC 20..27           -> Drawer Parameters
+//   CC 64 (Sustain)     -> Expressive Boost / Hold / Infinite Repeats
+//   CC 20..27           -> Slide-out Edit Drawer Parameters
 class MidiCCMapper {
 public:
     void bindCC(int ccNumber, const juce::String& paramID) {

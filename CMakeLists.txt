@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(RedtailsSingleSuite VERSION 1.0.0)
+project(RedtailsAudioSuite VERSION 1.0.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,15 +19,15 @@ target_include_directories(SingleSuiteCore INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/Shared"
 )
 
-# Helper function to register a Single-Suite plugin with zero boilerplate
-function(add_single_suite_plugin)
+# Helper function to register a Redtails plugin with zero boilerplate (AU + VST3 only)
+function(add_redtails_plugin)
     cmake_parse_arguments(ARG "" "TARGET_NAME;PRODUCT_NAME;PLUGIN_CODE" "SOURCES" ${ARGN})
 
     juce_add_plugin(${ARG_TARGET_NAME}
         COMPANY_NAME "Redtails Audio Lab"
         PLUGIN_MANUFACTURER_CODE Rtal
         PLUGIN_CODE ${ARG_PLUGIN_CODE}
-        FORMATS AU VST3 Standalone
+        FORMATS AU VST3
         PRODUCT_NAME "${ARG_PRODUCT_NAME}"
         IS_SYNTH FALSE
         NEEDS_MIDI_INPUT TRUE
@@ -60,5 +60,11 @@ function(add_single_suite_plugin)
     )
 endfunction()
 
-# Phase 1 Plugins
-add_subdirectory(Plugins/Single-Tremolo)
+# Phase 1: Modulation & Time-Based Suite
+add_subdirectory(Plugins/Redtails-Tremolo)
+add_subdirectory(Plugins/Redtails-Vibrato)
+add_subdirectory(Plugins/Redtails-Chorus)
+add_subdirectory(Plugins/Redtails-Flanger)
+add_subdirectory(Plugins/Redtails-Phaser)
+add_subdirectory(Plugins/Redtails-Delay)
+add_subdirectory(Plugins/Redtails-Echo)

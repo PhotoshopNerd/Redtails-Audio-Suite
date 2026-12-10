@@ -38,6 +38,18 @@ public:
         if (phase >= 1.0f) phase -= 1.0f;
     }
 
+    // Returns bipolar [-1..1] sine at current phase + offset (in cycles) without advancing
+    inline float sampleSineAtOffset(float phaseOffsetCycles) const noexcept {
+        float p = phase + phaseOffsetCycles;
+        if (p >= 1.0f) p -= 1.0f;
+        return std::sin(p * juce::MathConstants<float>::twoPi);
+    }
+
+    inline void advance() noexcept {
+        phase += phaseInc;
+        if (phase >= 1.0f) phase -= 1.0f;
+    }
+
 private:
     static inline float evaluate(LFOWaveform shape, float p) noexcept {
         switch (shape) {
@@ -46,7 +58,6 @@ private:
             case LFOWaveform::Triangle:
                 return (p < 0.5f) ? (p * 2.0f) : (2.0f - p * 2.0f);
             case LFOWaveform::Square: {
-                // Soft-edged square to avoid audible clicks
                 const float s = std::sin(p * juce::MathConstants<float>::twoPi);
                 return 0.5f + 0.5f * std::tanh(s * 6.0f);
             }
