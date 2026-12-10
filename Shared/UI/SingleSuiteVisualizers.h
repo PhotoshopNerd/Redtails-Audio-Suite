@@ -156,15 +156,12 @@ public:
         const bool  pp      = pingPongRef.load(std::memory_order_relaxed);
         const float level   = 0.35f + 0.65f * smoothedLevel;
 
-        // Time window represents 2400 ms across the display
         constexpr float windowMs = 2400.0f;
 
-        // Dry impulse bar on the left
         const float dryH = maxHalfH * level;
         g.setColour(juce::Colour(0xffe2e8f0).withAlpha(0.8f));
         g.fillRoundedRectangle(x0 - 2.0f, yMid - dryH, 4.0f, dryH * 2.0f, 2.0f);
 
-        // Decaying echo tap bars
         float amp = std::max(0.15f, fb) * level;
         for (int tap = 1; tap <= 16; ++tap) {
             const float tMs = delayMs * static_cast<float>(tap);
@@ -176,7 +173,6 @@ public:
 
             g.setColour(accentColour.withAlpha(std::clamp(amp + 0.2f, 0.15f, 1.0f)));
             if (pp) {
-                // Alternating L (up) and R (down) for Ping-Pong visualization
                 if (tap % 2 == 1)
                     g.fillRoundedRectangle(tx - 2.0f, yMid - barH, 4.0f, barH, 2.0f);
                 else
@@ -205,6 +201,158 @@ private:
     std::atomic<bool>& pingPongRef;
     juce::Colour accentColour;
     float smoothedLevel = 0.0f;
+};
+
+// Real-time Gain Reduction & Dynamics Envelope Scope (Phase 2 Dynamics Suite)
+class DynamicsScopeVisualizer : public juce::Component, private juce::Timer {
+public:
+    DynamicsScopeVisualizer(VisualizerFIFO& envFifo,
+                            VisualizerFIFO& gainDeltaDbFifo,
+                            juce::Colour accent,
+                            bool bipolarDeltaMode = false)
+        : envSource(envFifo),
+          deltaSource(gainDeltaDbFifo),
+          accentColour(accent),
+          bipolar(bipolarDeltaMode)
+    {
+        envHistory.fill(0.0f);
+        deltaHistory.fill(0.0f);
+        startTimerHz(45);
+    }
+
+    ~DynamicsScopeVisualizer() override { stopTimer(); }
+
+    void paint(juce::Graphics& g) override {
+        const auto bounds = getLocalBounds().toFloat().reduced(1.0f);
+        g.setColour(juce::Colour(0xff0f1116));
+        g.fillRoundedRectangle(bounds, 8.0f);
+
+        const float x0 = bounds.getX() + 8.0f;
+        const float w  = bounds.getWidth() - 16.0f;
+        const float topY = bounds.getY() + 8.0f;
+        const float botY = bounds.getBottom() - 8.0f;
+        const float h = botY - topY;
+        const float zeroY = bipolar ? (topY + h * 0.5f) : (topY + 4.0f);
+
+        // Subtle horizontal dB grid lines
+        g.setColour(juce::Colour(0xff1e232d));
+        if (bipolar) {
+            g.drawHorizontalLine(static_cast<int>(zeroY), x0, x0 + w);
+            g.drawHorizontalLine(static_cast<int>(topY + h * 0.25f), x0, x0 + w);
+            g.drawHorizontalLine(static_cast<int>(topY + h * 0.75f), x0, x0 + w);
+        } else {
+            g.drawHorizontalLine(static_cast<int>(zeroY), x0, x0 + w);
+            g.drawHorizontalLine(static_cast<int>(zeroY + (botY - zeroY) * 0.33f), x0, x0 + w);
+            g.drawHorizontalLine(static_cast<int>(zeroY + (botY - zeroY) * 0.66f), x0, x0 + w);
+        }
+
+        // Output envelope silhouette at bottom
+        juce::Path envPath;
+        envPath.startNewSubPath(x0, botY);
+        for (int i = 0; i < kHistorySize; ++i) {
+            const int idx = (head + i) % kHistorySize;
+            const float x = x0 + (static_cast<float>(i) / static_cast<float>(kHistorySize - 1)) * w;
+            const float amp = std::clamp(envHistory[static_cast<size_t>(idx)], 0.0f, 1.0f) * (h * 0.72f);
+            envPath.lineTo(x, botY - amp);
+        }
+        envPath.lineTo(x0 + w, botY);
+        envPath.closeSubPath();
+        g.setColour(juce::Colour(0xff94a3b8).withAlpha(0.14f));
+        g.fillPath(envPath);
+
+        // Gain reduction / transient delta curve
+        auto mapDbToY = [&](float db) noexcept {
+            if (bipolar) {
+                const float norm = std::clamp(db / 12.0f, -1.0f, 1.0f);
+                return zeroY - norm * (h * 0.46f);
+            }
+            const float norm = std::clamp(-db / 24.0f, 0.0f, 1.0f);
+            return zeroY + norm * (botY - zeroY);
+        };
+
+        juce::Path grFill;
+        juce::Path grStroke;
+        grFill.startNewSubPath(x0, zeroY);
+
+        for (int i = 0; i < kHistorySize; ++i) {
+            const int idx = (head + i) % kHistorySize;
+            const float x = x0 + (static_cast<float>(i) / static_cast<float>(kHistorySize - 1)) * w;
+            const float y = mapDbToY(deltaHistory[static_cast<size_t>(idx)]);
+            grFill.lineTo(x, y);
+            if (i == 0) grStroke.startNewSubPath(x, y);
+            else        grStroke.lineTo(x, y);
+        }
+        grFill.lineTo(x0 + w, zeroY);
+        grFill.closeSubPath();
+
+        g.setColour(accentColour.withAlpha(0.24f));
+        g.fillPath(grFill);
+
+        g.setColour(accentColour.brighter(0.25f));
+        g.strokePath(grStroke, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        // Frame border
+        g.setColour(juce::Colour(0xff262b36));
+        g.drawRoundedRectangle(bounds, 8.0f, 1.0f);
+
+        // Live dB readout badge in top-right corner
+        juce::String readout;
+        if (bipolar) {
+            const float v = displayDb;
+            readout = (v >= 0.05f ? "+" : "") + juce::String(v, 1) + " dB";
+        } else {
+            readout = juce::String(std::min(0.0f, displayDb), 1) + " dB GR";
+        }
+        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+        g.setColour(accentColour.brighter(0.3f));
+        g.drawText(readout, bounds.reduced(10.0f, 5.0f), juce::Justification::topRight);
+    }
+
+private:
+    static constexpr int kHistorySize = 128;
+
+    void timerCallback() override {
+        float eVal = 0.0f;
+        bool updated = false;
+        while (envSource.pop(eVal)) {
+            envHistory[static_cast<size_t>(head)] = eVal;
+            updated = true;
+        }
+
+        float dVal = 0.0f;
+        float extremeDelta = 0.0f;
+        bool hasDelta = false;
+        while (deltaSource.pop(dVal)) {
+            deltaHistory[static_cast<size_t>(head)] = dVal;
+            if (!hasDelta || std::abs(dVal) > std::abs(extremeDelta))
+                extremeDelta = dVal;
+            hasDelta = true;
+            updated = true;
+        }
+
+        if (hasDelta) {
+            if (std::abs(extremeDelta) >= std::abs(displayDb))
+                displayDb = extremeDelta;
+            else
+                displayDb *= 0.85f;
+        } else {
+            displayDb *= 0.90f;
+        }
+
+        if (updated) {
+            head = (head + 1) % kHistorySize;
+            repaint();
+        }
+    }
+
+    VisualizerFIFO& envSource;
+    VisualizerFIFO& deltaSource;
+    juce::Colour accentColour;
+    bool bipolar = false;
+    std::array<float, kHistorySize> envHistory{};
+    std::array<float, kHistorySize> deltaHistory{};
+    int head = 0;
+    float displayDb = 0.0f;
 };
 
 } // namespace SingleSuite

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(RedtailsAudioSuite VERSION 1.0.0)
+project(RedtailsAudioSuite VERSION 2.0.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -68,3 +68,10 @@ add_subdirectory(Plugins/Redtails-Flanger)
 add_subdirectory(Plugins/Redtails-Phaser)
 add_subdirectory(Plugins/Redtails-Delay)
 add_subdirectory(Plugins/Redtails-Echo)
+
+# Phase 2: Dynamics & Mastering Suite
+add_subdirectory(Plugins/Redtails-Gate)
+add_subdirectory(Plugins/Redtails-Expander)
+add_subdirectory(Plugins/Redtails-Compressor)
+add_subdirectory(Plugins/Redtails-Transient)
+add_subdirectory(Plugins/Redtails-Limiter)
