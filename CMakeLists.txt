@@ -19,7 +19,7 @@ target_include_directories(SingleSuiteCore INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/Shared"
 )
 
-# Helper function to register a Redtails plugin with zero boilerplate (AU + VST3 only)
+# Helper function to register a Redtails plugin with zero boilerplate (VST3 only)
 function(add_redtails_plugin)
     cmake_parse_arguments(ARG "" "TARGET_NAME;PRODUCT_NAME;PLUGIN_CODE" "SOURCES" ${ARGN})
 
@@ -27,7 +27,7 @@ function(add_redtails_plugin)
         COMPANY_NAME "Redtails Audio Lab"
         PLUGIN_MANUFACTURER_CODE Rtal
         PLUGIN_CODE ${ARG_PLUGIN_CODE}
-        FORMATS AU VST3
+        FORMATS VST3
         PRODUCT_NAME "${ARG_PRODUCT_NAME}"
         IS_SYNTH FALSE
         NEEDS_MIDI_INPUT TRUE
