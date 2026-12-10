@@ -1,0 +1,64 @@
+cmake_minimum_required(VERSION 3.22)
+project(RedtailsSingleSuite VERSION 1.0.0)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+include(FetchContent)
+FetchContent_Declare(
+    JUCE
+    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+    GIT_TAG 8.0.4
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(JUCE)
+
+# Shared header-only core library (UI Theme, LookAndFeel, Visualizers, DSP, MIDI)
+add_library(SingleSuiteCore INTERFACE)
+target_include_directories(SingleSuiteCore INTERFACE
+    "${CMAKE_CURRENT_SOURCE_DIR}/Shared"
+)
+
+# Helper function to register a Single-Suite plugin with zero boilerplate
+function(add_single_suite_plugin)
+    cmake_parse_arguments(ARG "" "TARGET_NAME;PRODUCT_NAME;PLUGIN_CODE" "SOURCES" ${ARGN})
+
+    juce_add_plugin(${ARG_TARGET_NAME}
+        COMPANY_NAME "Redtails Audio Lab"
+        PLUGIN_MANUFACTURER_CODE Rtal
+        PLUGIN_CODE ${ARG_PLUGIN_CODE}
+        FORMATS AU VST3 Standalone
+        PRODUCT_NAME "${ARG_PRODUCT_NAME}"
+        IS_SYNTH FALSE
+        NEEDS_MIDI_INPUT TRUE
+        NEEDS_MIDI_OUTPUT FALSE
+        IS_MIDI_EFFECT FALSE
+        COPY_PLUGIN_AFTER_BUILD FALSE
+    )
+
+    juce_generate_juce_header(${ARG_TARGET_NAME})
+
+    target_sources(${ARG_TARGET_NAME} PRIVATE ${ARG_SOURCES})
+
+    target_compile_definitions(${ARG_TARGET_NAME}
+        PUBLIC
+            JUCE_WEB_BROWSER=0
+            JUCE_USE_CURL=0
+            JUCE_VST3_CAN_REPLACE_VST2=0
+            JUCE_VST3_EMULATE_MIDI_CC_WITH_PARAMETERS=0
+    )
+
+    target_link_libraries(${ARG_TARGET_NAME}
+        PRIVATE
+            SingleSuiteCore
+            juce::juce_audio_utils
+            juce::juce_dsp
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_lto_flags
+            juce::juce_recommended_warning_flags
+    )
+endfunction()
+
+# Phase 1 Plugins
+add_subdirectory(Plugins/Single-Tremolo)
