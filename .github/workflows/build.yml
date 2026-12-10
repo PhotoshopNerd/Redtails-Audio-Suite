@@ -1,0 +1,64 @@
+name: Build Redtails Single-Suite
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      target_plugin:
+        description: 'Plugin target to build (or ALL)'
+        required: true
+        default: 'ALL'
+        type: choice
+        options:
+          - ALL
+          - SingleTremolo
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: Windows
+            cmake_args: -A x64
+            upload_paths: |
+              build/Plugins/*/*_artefacts/Release/VST3
+              build/Plugins/*/*_artefacts/Release/Standalone
+          - os: macos-latest
+            platform: macOS
+            cmake_args: -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+            upload_paths: |
+              build/Plugins/*/*_artefacts/Release/AU
+              build/Plugins/*/*_artefacts/Release/VST3
+              build/Plugins/*/*_artefacts/Release/Standalone
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
+
+      - name: Build Plugins
+        shell: bash
+        run: |
+          TARGET="${{ github.event.inputs.target_plugin }}"
+          if [ -z "$TARGET" ] || [ "$TARGET" = "ALL" ]; then
+            cmake --build build --config Release --parallel
+          else
+            cmake --build build --config Release --target "${TARGET}_All" --parallel
+          fi
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Redtails-Single-Suite-${{ matrix.platform }}
+          path: ${{ matrix.upload_paths }}
+          if-no-files-found: error
