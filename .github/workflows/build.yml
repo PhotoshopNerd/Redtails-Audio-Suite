@@ -1,4 +1,4 @@
-name: Build Redtails Single-Suite
+name: Build Redtails Audio Suite
 
 on:
   push:
@@ -14,7 +14,13 @@ on:
         type: choice
         options:
           - ALL
-          - SingleTremolo
+          - RedtailsTremolo
+          - RedtailsVibrato
+          - RedtailsChorus
+          - RedtailsFlanger
+          - RedtailsPhaser
+          - RedtailsDelay
+          - RedtailsEcho
 
 jobs:
   build:
@@ -29,14 +35,11 @@ jobs:
             cmake_args: -A x64
             upload_paths: |
               build/Plugins/*/*_artefacts/Release/VST3
-              build/Plugins/*/*_artefacts/Release/Standalone
           - os: macos-latest
             platform: macOS
             cmake_args: -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
             upload_paths: |
-              build/Plugins/*/*_artefacts/Release/AU
               build/Plugins/*/*_artefacts/Release/VST3
-              build/Plugins/*/*_artefacts/Release/Standalone
 
     steps:
       - name: Checkout repository
@@ -50,15 +53,16 @@ jobs:
         shell: bash
         run: |
           TARGET="${{ github.event.inputs.target_plugin }}"
+          JOBS=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
           if [ -z "$TARGET" ] || [ "$TARGET" = "ALL" ]; then
-            cmake --build build --config Release --parallel
+            cmake --build build --config Release --parallel "$JOBS"
           else
-            cmake --build build --config Release --target "${TARGET}_All" --parallel
+            cmake --build build --config Release --target "${TARGET}_All" --parallel "$JOBS"
           fi
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Redtails-Single-Suite-${{ matrix.platform }}
+          name: Redtails-Audio-Suite-${{ matrix.platform }}
           path: ${{ matrix.upload_paths }}
           if-no-files-found: error
