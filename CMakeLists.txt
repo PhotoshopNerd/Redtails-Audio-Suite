@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(RedtailsAudioSuite VERSION 2.0.0)
+project(RedtailsAudioSuite VERSION 1.0.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,15 +19,16 @@ target_include_directories(SingleSuiteCore INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/Shared"
 )
 
-# Helper function to register a Redtails plugin with zero boilerplate (VST3 only)
+# Helper function to register a Redtails plugin with zero boilerplate (AU + VST3 only)
 function(add_redtails_plugin)
     cmake_parse_arguments(ARG "" "TARGET_NAME;PRODUCT_NAME;PLUGIN_CODE" "SOURCES" ${ARGN})
 
     juce_add_plugin(${ARG_TARGET_NAME}
         COMPANY_NAME "Redtails Audio Lab"
+        BUNDLE_ID "com.RedtailsAudioLab.${ARG_TARGET_NAME}"
         PLUGIN_MANUFACTURER_CODE Rtal
         PLUGIN_CODE ${ARG_PLUGIN_CODE}
-        FORMATS VST3
+        FORMATS AU VST3
         PRODUCT_NAME "${ARG_PRODUCT_NAME}"
         IS_SYNTH FALSE
         NEEDS_MIDI_INPUT TRUE
@@ -69,7 +70,7 @@ add_subdirectory(Plugins/Redtails-Phaser)
 add_subdirectory(Plugins/Redtails-Delay)
 add_subdirectory(Plugins/Redtails-Echo)
 
-# Phase 2: Dynamics & Mastering Suite
+# Phase 2: Dynamics Suite
 add_subdirectory(Plugins/Redtails-Gate)
 add_subdirectory(Plugins/Redtails-Expander)
 add_subdirectory(Plugins/Redtails-Compressor)
