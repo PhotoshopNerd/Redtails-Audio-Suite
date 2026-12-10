@@ -1,0 +1,80 @@
+name: Build macOS VST3
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Plugin target to build (ALL or a single plugin target)'
+        required: false
+        default: 'ALL'
+        type: choice
+        options:
+          - ALL
+          - RedtailsTremolo
+          - RedtailsVibrato
+          - RedtailsChorus
+          - RedtailsFlanger
+          - RedtailsPhaser
+          - RedtailsDelay
+          - RedtailsEcho
+          - RedtailsGate
+          - RedtailsExpander
+          - RedtailsCompressor
+          - RedtailsTransient
+          - RedtailsLimiter
+
+jobs:
+  build-macos-vst3:
+    name: Build VST3 (macOS Universal)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (macOS Universal)
+        run: |
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+
+      - name: Build macOS VST3 Targets Only
+        run: |
+          JOBS=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
+          TARGET="${{ github.event.inputs.target }}"
+
+          if [ -z "$TARGET" ] || [ "$TARGET" = "ALL" ]; then
+            cmake --build build --config Release --parallel "$JOBS" --target \
+              RedtailsTremolo_VST3 \
+              RedtailsVibrato_VST3 \
+              RedtailsChorus_VST3 \
+              RedtailsFlanger_VST3 \
+              RedtailsPhaser_VST3 \
+              RedtailsDelay_VST3 \
+              RedtailsEcho_VST3 \
+              RedtailsGate_VST3 \
+              RedtailsExpander_VST3 \
+              RedtailsCompressor_VST3 \
+              RedtailsTransient_VST3 \
+              RedtailsLimiter_VST3
+          else
+            cmake --build build --config Release --parallel "$JOBS" --target "${TARGET}_VST3"
+          fi
+
+      - name: Collect macOS VST3 Bundles
+        run: |
+          mkdir -p dist/macOS-VST3
+          find build/Plugins -maxdepth 5 -path "*/Release/VST3/*.vst3" -exec cp -R {} dist/macOS-VST3/ \;
+          ls -la dist/macOS-VST3
+
+      - name: Upload macOS VST3 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Redtails-Audio-Suite-macOS-VST3
+          path: dist/macOS-VST3
+          if-no-files-found: error
