@@ -76,3 +76,6 @@ add_subdirectory(Plugins/Redtails-Expander)
 add_subdirectory(Plugins/Redtails-Compressor)
 add_subdirectory(Plugins/Redtails-Transient)
 add_subdirectory(Plugins/Redtails-Limiter)
+
+# Phase 3: Spatial Suite
+add_subdirectory(Plugins/Redtails-Reverb)
