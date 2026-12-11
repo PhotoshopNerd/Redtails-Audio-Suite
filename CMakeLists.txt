@@ -89,3 +89,9 @@ add_subdirectory(Plugins/Redtails-Reverb)
 
 # Phase 4: Synthesis Suite
 add_subdirectory(Plugins/Redtails-Synth)
+
+# Phase 5: Harmonic, Filter, Vocal & Cabinet Suite
+add_subdirectory(Plugins/Redtails-Saturator)
+add_subdirectory(Plugins/Redtails-Filter)
+add_subdirectory(Plugins/Redtails-DeEsser)
+add_subdirectory(Plugins/Redtails-Rotary)
