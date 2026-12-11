@@ -1,57 +1,66 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
-SingleVerbAudioProcessor::SingleVerbAudioProcessor()
+SingleSuite::MacroController<RedtailsReverbAudioProcessor::kNumMacroTargets>::SpecArray
+RedtailsReverbAudioProcessor::createMacroSpecs() {
+    return {{
+        { "preDelay",  "PRE-DELAY", " ms",     4.0f,    45.0f,  1.85f },
+        { "decay",     "DECAY",     " s",      0.35f,    9.50f, 2.35f },
+        { "size",      "SIZE",      "x",       0.45f,    1.85f, 1.00f },
+        { "diffusion", "DIFFUSION", "",        0.45f,    0.95f, 0.72f },
+        { "damping",   "DAMPING",   " Hz", 16000.0f,  1400.0f, 0.42f },
+        { "bassDamp",  "BASS DAMP", "",        0.40f,    0.00f, 1.00f },
+        { "modRate",   "MOD RATE",  " Hz",     0.95f,    0.45f, 1.00f },
+        { "modDepth",  "MOD DEPTH", "",        0.08f,    0.65f, 1.15f },
+        { "lowCut",    "LOW CUT",   " Hz",   180.0f,    35.0f, 0.55f },
+        { "highCut",   "HIGH CUT",  " Hz", 18000.0f,  3200.0f, 0.52f }
+    }};
+}
+
+RedtailsReverbAudioProcessor::RedtailsReverbAudioProcessor()
     : AudioProcessor(BusesProperties()
                      .withInput("Input", juce::AudioChannelSet::stereo(), true)
                      .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts(*this, nullptr, "PARAMETERS", createParameterLayout())
+      apvts(*this, nullptr, "PARAMETERS", createParameterLayout()),
+      macroController(createMacroSpecs(), "macro")
 {
-    for (auto& flag : paramOverridden)
-        flag.store(false, std::memory_order_relaxed);
+    macroController.initializeAndAttach(apvts);
 
-    lastMacroValue = apvts.getRawParameterValue("spaceMacro")->load();
-
-    // Initialize all 10 individual parameters to match the initial Macro position
-    internalMacroWrite.store(true, std::memory_order_relaxed);
-    const auto& specs = getMacroTargetSpecs();
-    for (int i = 0; i < kNumMacroTargets; ++i) {
-        if (auto* param = apvts.getParameter(specs[static_cast<size_t>(i)].paramID)) {
-            const float targetVal = computeMacroTargetValue(i, lastMacroValue);
-            param->setValueNotifyingHost(param->convertTo0to1(targetVal));
-        }
-    }
-    internalMacroWrite.store(false, std::memory_order_relaxed);
-
-    apvts.addParameterListener("spaceMacro", this);
-    for (int i = 0; i < kNumMacroTargets; ++i)
-        apvts.addParameterListener(specs[static_cast<size_t>(i)].paramID, this);
+    midiMapper.bindCC(1,  "macro");
+    midiMapper.bindCC(91, "mix");
+    midiMapper.bindCC(20, "preDelay");
+    midiMapper.bindCC(21, "decay");
+    midiMapper.bindCC(22, "size");
+    midiMapper.bindCC(23, "diffusion");
+    midiMapper.bindCC(24, "damping");
+    midiMapper.bindCC(25, "bassDamp");
+    midiMapper.bindCC(26, "modRate");
+    midiMapper.bindCC(27, "modDepth");
+    midiMapper.bindCC(28, "lowCut");
+    midiMapper.bindCC(29, "highCut");
 }
 
-SingleVerbAudioProcessor::~SingleVerbAudioProcessor() {
-    apvts.removeParameterListener("spaceMacro", this);
-    const auto& specs = getMacroTargetSpecs();
-    for (int i = 0; i < kNumMacroTargets; ++i)
-        apvts.removeParameterListener(specs[static_cast<size_t>(i)].paramID, this);
+RedtailsReverbAudioProcessor::~RedtailsReverbAudioProcessor() {
+    macroController.detach(apvts);
 }
 
-juce::AudioProcessorValueTreeState::ParameterLayout SingleVerbAudioProcessor::createParameterLayout() {
+juce::AudioProcessorValueTreeState::ParameterLayout RedtailsReverbAudioProcessor::createParameterLayout() {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
 
-    // Primary 2 macro knobs
+    // Primary Macro & Dry/Wet Mix
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "spaceMacro", "Small & Bright -> Large & Dark",
+        "macro", "Small & Bright -> Large & Dark",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.35f));
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "mix", "Wet / Dry Mix",
+        "mix", "Dry / Wet Mix",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.35f));
 
-    // Drawer UI state (persisted with DAW project state)
+    // Slide-out Edit Drawer State
     params.push_back(std::make_unique<juce::AudioParameterBool>(
-        "drawerOpen", "Expand Drawer", false));
+        "drawerOpen", "Edit Drawer", false));
 
-    // 10 coupled FDN 8x8 & filter parameters driven by the macro knob (with pick-up override)
+    // 10 Coupled 8x8 FDN & Filter Parameters
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         "preDelay", "Pre-Delay", juce::NormalisableRange<float>(0.0f, 250.0f, 0.1f, 0.5f), 10.0f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
@@ -76,87 +85,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout SingleVerbAudioProcessor::cr
     return { params.begin(), params.end() };
 }
 
-bool SingleVerbAudioProcessor::isParamOverridden(int targetIdx) const noexcept {
-    if (targetIdx < 0 || targetIdx >= kNumMacroTargets)
-        return false;
-    return paramOverridden[static_cast<size_t>(targetIdx)].load(std::memory_order_relaxed);
-}
-
-void SingleVerbAudioProcessor::resetAllOverridesToMacro() {
-    const float macroVal = apvts.getRawParameterValue("spaceMacro")->load();
-    const auto& specs = getMacroTargetSpecs();
-
-    internalMacroWrite.store(true, std::memory_order_relaxed);
-    for (int i = 0; i < kNumMacroTargets; ++i) {
-        paramOverridden[static_cast<size_t>(i)].store(false, std::memory_order_relaxed);
-        if (auto* param = apvts.getParameter(specs[static_cast<size_t>(i)].paramID)) {
-            const float targetVal = computeMacroTargetValue(i, macroVal);
-            param->setValueNotifyingHost(param->convertTo0to1(targetVal));
-        }
-    }
-    internalMacroWrite.store(false, std::memory_order_relaxed);
-}
-
-void SingleVerbAudioProcessor::parameterChanged(const juce::String& parameterID, float newValue) {
-    if (parameterID == "spaceMacro") {
-        const float prev = lastMacroValue;
-        lastMacroValue = newValue;
-        handleMacroSweep(prev, newValue);
-        return;
-    }
-
-    // Ignore parameter callbacks triggered by the macro knob itself
-    if (internalMacroWrite.load(std::memory_order_relaxed))
-        return;
-
-    // User manually adjusted an individual parameter in the drawer -> latch override until picked up
-    const auto& specs = getMacroTargetSpecs();
-    for (int i = 0; i < kNumMacroTargets; ++i) {
-        if (parameterID == specs[static_cast<size_t>(i)].paramID) {
-            paramOverridden[static_cast<size_t>(i)].store(true, std::memory_order_relaxed);
-            break;
-        }
-    }
-}
-
-void SingleVerbAudioProcessor::handleMacroSweep(float prevMacro, float newMacro) {
-    const auto& specs = getMacroTargetSpecs();
-    internalMacroWrite.store(true, std::memory_order_relaxed);
-
-    for (int i = 0; i < kNumMacroTargets; ++i) {
-        auto* param = apvts.getParameter(specs[static_cast<size_t>(i)].paramID);
-        if (param == nullptr)
-            continue;
-
-        const float prevCurveVal = computeMacroTargetValue(i, prevMacro);
-        const float newCurveVal  = computeMacroTargetValue(i, newMacro);
-
-        if (paramOverridden[static_cast<size_t>(i)].load(std::memory_order_relaxed)) {
-            const float curActual = apvts.getRawParameterValue(specs[static_cast<size_t>(i)].paramID)->load();
-
-            // Check if the macro curve crossed or entered the capture tolerance window of the user's manual value
-            const float normPrev = param->convertTo0to1(prevCurveVal);
-            const float normNew  = param->convertTo0to1(newCurveVal);
-            const float normCur  = param->convertTo0to1(curActual);
-
-            constexpr float kPickupTol = 0.018f;
-            const bool crossed = ((normPrev <= normCur && normNew >= normCur) ||
-                                  (normPrev >= normCur && normNew <= normCur));
-            const bool withinTol = std::abs(normNew - normCur) <= kPickupTol;
-
-            if (crossed || withinTol) {
-                paramOverridden[static_cast<size_t>(i)].store(false, std::memory_order_relaxed);
-                param->setValueNotifyingHost(normNew);
-            }
-        } else {
-            param->setValueNotifyingHost(param->convertTo0to1(newCurveVal));
-        }
-    }
-
-    internalMacroWrite.store(false, std::memory_order_relaxed);
-}
-
-bool SingleVerbAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
+bool RedtailsReverbAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
     const auto& out = layouts.getMainOutputChannelSet();
     if (out != juce::AudioChannelSet::stereo())
         return false;
@@ -164,7 +93,7 @@ bool SingleVerbAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts
     return in == juce::AudioChannelSet::stereo() || in == juce::AudioChannelSet::mono();
 }
 
-void SingleVerbAudioProcessor::prepareToPlay(double sampleRate, int) {
+void RedtailsReverbAudioProcessor::prepareToPlay(double sampleRate, int) {
     currentSampleRate = sampleRate;
     preDelayL.prepare(static_cast<int>(sampleRate * 0.30));
     preDelayR.prepare(static_cast<int>(sampleRate * 0.30));
@@ -183,34 +112,11 @@ void SingleVerbAudioProcessor::prepareToPlay(double sampleRate, int) {
     hpL = hpR = lpL = lpR = 0.0f;
 }
 
-void SingleVerbAudioProcessor::handleMidiMessages(const juce::MidiBuffer& midiMessages) {
-    auto setNormalizedParam = [this](const juce::String& paramID, int ccValue) {
-        if (auto* param = apvts.getParameter(paramID)) {
-            const float normVal = juce::jlimit(0.0f, 1.0f, static_cast<float>(ccValue) / 127.0f);
-            param->setValueNotifyingHost(normVal);
-        }
-    };
-
-    for (const auto metadata : midiMessages) {
-        const auto msg = metadata.getMessage();
-        if (msg.isController()) {
-            const int cc  = msg.getControllerNumber();
-            const int val = msg.getControllerValue();
-            switch (cc) {
-                case 1:  setNormalizedParam("spaceMacro", val); break;
-                case 64: midiFreezeActive.store(val >= 64, std::memory_order_relaxed); break;
-                case 91: setNormalizedParam("mix",        val); break;
-                default: break;
-            }
-        }
-    }
-}
-
-void SingleVerbAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
+void RedtailsReverbAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
     juce::ScopedNoDenormals noDenormals;
 
     if (!midiMessages.isEmpty()) {
-        handleMidiMessages(midiMessages);
+        midiMapper.processMidiBuffer(midiMessages, apvts);
         midiMessages.clear();
     }
 
@@ -224,7 +130,7 @@ void SingleVerbAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     if (buffer.getNumChannels() < 2 || numSamples == 0)
         return;
 
-    const bool freeze = midiFreezeActive.load(std::memory_order_relaxed);
+    const bool freeze = midiMapper.isSustainActive();
 
     ReverbParams p;
     p.engine    = 0;
@@ -292,41 +198,30 @@ void SingleVerbAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         chR[i] = dryR * dryGain + wetR * wetGain;
     }
 
-    visualizerFIFO.push(wetPeak);
+    wetFIFO.push(wetPeak);
 }
 
-void SingleVerbAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {
+void RedtailsReverbAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {
     auto state = apvts.copyState();
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
-
-    juce::String mask;
-    for (int i = 0; i < kNumMacroTargets; ++i)
-        mask += paramOverridden[static_cast<size_t>(i)].load(std::memory_order_relaxed) ? "1" : "0";
-    xml->setAttribute("overrideMask", mask);
-
+    macroController.saveOverrideMask(*xml);
     copyXmlToBinary(*xml, destData);
 }
 
-void SingleVerbAudioProcessor::setStateInformation(const void* data, int sizeInBytes) {
+void RedtailsReverbAudioProcessor::setStateInformation(const void* data, int sizeInBytes) {
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
     if (xml != nullptr && xml->hasTagName(apvts.state.getType())) {
-        internalMacroWrite.store(true, std::memory_order_relaxed);
+        macroController.setInternalWrite(true);
         apvts.replaceState(juce::ValueTree::fromXml(*xml));
-        lastMacroValue = apvts.getRawParameterValue("spaceMacro")->load();
-
-        const auto mask = xml->getStringAttribute("overrideMask", {});
-        for (int i = 0; i < kNumMacroTargets; ++i) {
-            const bool ov = (i < mask.length() && mask[i] == '1');
-            paramOverridden[static_cast<size_t>(i)].store(ov, std::memory_order_relaxed);
-        }
-        internalMacroWrite.store(false, std::memory_order_relaxed);
+        macroController.loadOverrideMask(*xml, apvts.getRawParameterValue("macro")->load());
+        macroController.setInternalWrite(false);
     }
 }
 
-juce::AudioProcessorEditor* SingleVerbAudioProcessor::createEditor() {
-    return new SingleVerbAudioProcessorEditor(*this);
+juce::AudioProcessorEditor* RedtailsReverbAudioProcessor::createEditor() {
+    return new RedtailsReverbAudioProcessorEditor(*this);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {
-    return new SingleVerbAudioProcessor();
+    return new RedtailsReverbAudioProcessor();
 }

@@ -1,55 +1,53 @@
 #pragma once
 #include <JuceHeader.h>
-#include "PluginProcessor.h"
-#include "SingleVerbLookAndFeel.h"
-#include "TailVisualizer.h"
 #include <array>
 #include <memory>
+#include "PluginProcessor.h"
+#include "UI/SingleSuiteLookAndFeel.h"
+#include "TailVisualizer.h"
 
-class SingleVerbAudioProcessorEditor : public juce::AudioProcessorEditor,
-                                       private juce::AudioProcessorValueTreeState::Listener,
-                                       private juce::Timer {
+class RedtailsReverbAudioProcessorEditor : public juce::AudioProcessorEditor, private juce::Timer {
 public:
-    explicit SingleVerbAudioProcessorEditor(SingleVerbAudioProcessor&);
-    ~SingleVerbAudioProcessorEditor() override;
+    explicit RedtailsReverbAudioProcessorEditor(RedtailsReverbAudioProcessor& p);
+    ~RedtailsReverbAudioProcessorEditor() override;
 
-    void paint(juce::Graphics&) override;
+    void paint(juce::Graphics& g) override;
     void resized() override;
 
 private:
-    static constexpr int kCollapsedWidth = 468;
-    static constexpr int kExpandedWidth  = 864;
-    static constexpr int kWindowHeight   = 504;
+    static constexpr int kWidth           = 560;
+    static constexpr int kCollapsedHeight = 322;
+    static constexpr int kExpandedHeight  = 532;
+    static constexpr int kEndcheekWidth   = 26;
 
-    void parameterChanged(const juce::String& parameterID, float newValue) override;
-    void timerCallback() override;
-    void syncDrawerKnobVisuals();
     void updateDrawerVisibility();
+    void refreshOverrideHighlights();
+    void timerCallback() override;
 
-    struct HardwareKnob {
-        juce::Slider slider;
-        juce::Label label;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
-    };
+    RedtailsReverbAudioProcessor& processor;
+    SingleSuite::SingleSuiteLookAndFeel lookAndFeel;
+    ReverbTailVisualizer visualizer;
 
-    SingleVerbAudioProcessor& audioProcessor;
-    SingleVerbLookAndFeel lookAndFeel;
-    TailVisualizer visualizer;
+    juce::Slider macroSlider;
+    juce::Label macroTitleLabel;
+    juce::Label leftEndpointLabel;
+    juce::Label rightEndpointLabel;
 
-    // Main left-panel macro controls
-    HardwareKnob spaceKnob;
-    HardwareKnob mixKnob;
+    juce::Slider mixSlider;
+    juce::Label mixLabel;
 
-    // Right-edge vertical Expand / Collapse drawer toggle
-    juce::TextButton expandBtn;
+    juce::TextButton editButton { "EDIT" };
+    juce::Label drawerHintLabel;
+    juce::TextButton syncButton { "SYNC ALL" };
 
-    // Drawer controls (revealed when expanded)
-    juce::TextButton resetSyncBtn { "SYNC ALL" };
-    std::array<std::unique_ptr<HardwareKnob>, SingleVerbAudioProcessor::kNumMacroTargets> drawerKnobs;
+    std::array<juce::Slider, RedtailsReverbAudioProcessor::kNumMacroTargets> drawerSliders;
+    std::array<juce::Label, RedtailsReverbAudioProcessor::kNumMacroTargets> drawerLabels;
 
-    // Smooth drawer width animation
-    float currentDrawerFrac = 0.0f;
-    float targetDrawerFrac  = 0.0f;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> macroAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> mixAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> drawerAttachment;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,
+               RedtailsReverbAudioProcessor::kNumMacroTargets> drawerAttachments;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SingleVerbAudioProcessorEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RedtailsReverbAudioProcessorEditor)
 };

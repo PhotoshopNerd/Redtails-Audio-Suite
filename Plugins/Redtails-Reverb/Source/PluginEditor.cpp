@@ -1,324 +1,251 @@
 #include "PluginEditor.h"
 
-SingleVerbAudioProcessorEditor::SingleVerbAudioProcessorEditor(SingleVerbAudioProcessor& p)
+namespace {
+SingleSuite::PluginTheme makeReverbTheme() {
+    SingleSuite::PluginTheme t;
+    t.pluginTitle    = "REDTAILS REVERB";
+    t.pluginSubtitle = "REDTAILS AUDIO LAB  \xE2\x80\xA2  8X8 FDN SPATIAL REVERB";
+    t.accentColor    = juce::Colour(0xff6366f1); // Royal Indigo
+    t.accentGlow     = juce::Colour(0xff818cf8);
+    t.chassisTop     = juce::Colour(0xff181926);
+    t.chassisBottom  = juce::Colour(0xff0f1019);
+    t.endcheekBase   = juce::Colour(0xff64748b); // Brushed Aluminum
+    t.endcheekStyle  = SingleSuite::EndcheekStyle::BrushedAluminum;
+    return t;
+}
+} // namespace
+
+RedtailsReverbAudioProcessorEditor::RedtailsReverbAudioProcessorEditor(RedtailsReverbAudioProcessor& p)
     : AudioProcessorEditor(&p),
-      audioProcessor(p),
-      visualizer(p)
+      processor(p),
+      lookAndFeel(makeReverbTheme()),
+      visualizer(p.getWetFIFO(), p.apvts, makeReverbTheme().accentColor)
 {
     setLookAndFeel(&lookAndFeel);
     addAndMakeVisible(visualizer);
 
-    // 1. Primary Macro Knob: Small & Bright -> Large & Dark
-    spaceKnob.slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-    spaceKnob.slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 78, 20);
-    spaceKnob.slider.textFromValueFunction = [](double v) {
+    const auto& theme = lookAndFeel.getTheme();
+
+    // Hero Macro Knob
+    macroSlider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+    macroSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 78, 19);
+    macroSlider.textFromValueFunction = [](double v) {
         return juce::String(juce::roundToInt(v * 100.0)) + "%";
     };
-    spaceKnob.slider.valueFromTextFunction = [](const juce::String& text) {
-        return std::clamp(text.getDoubleValue() / 100.0, 0.0, 1.0);
+    macroSlider.valueFromTextFunction = [](const juce::String& t) {
+        return juce::jlimit(0.0, 1.0, t.trimCharactersAtEnd("% ").getDoubleValue() / 100.0);
     };
-    spaceKnob.label.setText("SPACE", juce::dontSendNotification);
-    spaceKnob.label.setJustificationType(juce::Justification::centred);
-    spaceKnob.label.setFont(juce::FontOptions(12.5f, juce::Font::bold));
-    addAndMakeVisible(spaceKnob.slider);
-    addAndMakeVisible(spaceKnob.label);
-    spaceKnob.attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-        audioProcessor.apvts, "spaceMacro", spaceKnob.slider);
+    addAndMakeVisible(macroSlider);
 
-    // 2. Wet / Dry Mix Knob
-    mixKnob.slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-    mixKnob.slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 78, 20);
-    mixKnob.slider.textFromValueFunction = [](double v) {
+    macroTitleLabel.setText("SPACE CHARACTER", juce::dontSendNotification);
+    macroTitleLabel.setJustificationType(juce::Justification::centred);
+    macroTitleLabel.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+    addAndMakeVisible(macroTitleLabel);
+
+    leftEndpointLabel.setText("SMALL & BRIGHT", juce::dontSendNotification);
+    leftEndpointLabel.setJustificationType(juce::Justification::centredLeft);
+    leftEndpointLabel.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+    leftEndpointLabel.setColour(juce::Label::textColourId, juce::Colour(0xff94a3b8));
+    addAndMakeVisible(leftEndpointLabel);
+
+    rightEndpointLabel.setText("LARGE & DARK", juce::dontSendNotification);
+    rightEndpointLabel.setJustificationType(juce::Justification::centredRight);
+    rightEndpointLabel.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+    rightEndpointLabel.setColour(juce::Label::textColourId, theme.accentColor.brighter(0.25f));
+    addAndMakeVisible(rightEndpointLabel);
+
+    // Dry / Wet Mix Knob
+    mixSlider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+    mixSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 68, 19);
+    mixSlider.textFromValueFunction = [](double v) {
         return juce::String(juce::roundToInt(v * 100.0)) + "%";
     };
-    mixKnob.slider.valueFromTextFunction = [](const juce::String& text) {
-        return std::clamp(text.getDoubleValue() / 100.0, 0.0, 1.0);
+    mixSlider.valueFromTextFunction = [](const juce::String& t) {
+        return juce::jlimit(0.0, 1.0, t.trimCharactersAtEnd("% ").getDoubleValue() / 100.0);
     };
-    mixKnob.label.setText("WET / DRY", juce::dontSendNotification);
-    mixKnob.label.setJustificationType(juce::Justification::centred);
-    mixKnob.label.setFont(juce::FontOptions(12.5f, juce::Font::bold));
-    addAndMakeVisible(mixKnob.slider);
-    addAndMakeVisible(mixKnob.label);
-    mixKnob.attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-        audioProcessor.apvts, "mix", mixKnob.slider);
+    addAndMakeVisible(mixSlider);
 
-    // 3. Expand Drawer Button on right edge
-    expandBtn.setClickingTogglesState(true);
-    expandBtn.getProperties().set("ledColour", "FF4FC3F7");
-    expandBtn.onClick = [this] {
-        if (auto* param = audioProcessor.apvts.getParameter("drawerOpen"))
-            param->setValueNotifyingHost(expandBtn.getToggleState() ? 1.0f : 0.0f);
+    mixLabel.setText("DRY / WET", juce::dontSendNotification);
+    mixLabel.setJustificationType(juce::Justification::centred);
+    mixLabel.setFont(juce::FontOptions(11.5f, juce::Font::bold));
+    addAndMakeVisible(mixLabel);
+
+    // Edit Drawer Toggle + Sync All Button
+    editButton.setClickingTogglesState(true);
+    editButton.onClick = [this] { updateDrawerVisibility(); };
+    addAndMakeVisible(editButton);
+
+    drawerHintLabel.setText("MANUAL OVERRIDES HOLD UNTIL MACRO PICK-UP", juce::dontSendNotification);
+    drawerHintLabel.setJustificationType(juce::Justification::centredLeft);
+    drawerHintLabel.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+    drawerHintLabel.setColour(juce::Label::textColourId, juce::Colour(0xff7c8594));
+    addAndMakeVisible(drawerHintLabel);
+
+    syncButton.onClick = [this] {
+        processor.getMacroController().resetAllToMacro();
+        refreshOverrideHighlights();
     };
-    addAndMakeVisible(expandBtn);
+    addAndMakeVisible(syncButton);
 
-    // 4. Drawer Reset/Sync Button & 10 Individual Parameter Knobs
-    resetSyncBtn.onClick = [this] {
-        audioProcessor.resetAllOverridesToMacro();
-        syncDrawerKnobVisuals();
-    };
-    addChildComponent(resetSyncBtn);
+    // Drawer Individual Parameter Knobs (2 rows x 5 columns)
+    const auto& specs = processor.getMacroController().getSpecs();
+    for (size_t i = 0; i < RedtailsReverbAudioProcessor::kNumMacroTargets; ++i) {
+        auto& s = drawerSliders[i];
+        auto& l = drawerLabels[i];
 
-    const auto& specs = SingleVerbAudioProcessor::getMacroTargetSpecs();
-    for (int i = 0; i < SingleVerbAudioProcessor::kNumMacroTargets; ++i) {
-        const auto& s = specs[static_cast<size_t>(i)];
-        auto k = std::make_unique<HardwareKnob>();
+        s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        s.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 68, 16);
+        s.setTextValueSuffix(specs[i].suffix);
+        addAndMakeVisible(s);
 
-        k->slider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        k->slider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 64, 15);
-        k->slider.setTextValueSuffix(s.suffix);
-        k->slider.getProperties().set("compactKnob", true);
+        l.setText(specs[i].displayName, juce::dontSendNotification);
+        l.setJustificationType(juce::Justification::centred);
+        l.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+        addAndMakeVisible(l);
 
-        k->label.setText(s.displayName, juce::dontSendNotification);
-        k->label.setJustificationType(juce::Justification::centred);
-        k->label.setFont(juce::FontOptions(10.0f, juce::Font::bold));
-
-        addChildComponent(k->slider);
-        addChildComponent(k->label);
-
-        k->attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            audioProcessor.apvts, s.paramID, k->slider);
-
-        drawerKnobs[static_cast<size_t>(i)] = std::move(k);
+        drawerAttachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+            processor.apvts, specs[i].paramID, s);
     }
 
-    audioProcessor.apvts.addParameterListener("drawerOpen", this);
-    audioProcessor.apvts.addParameterListener("spaceMacro", this);
-    for (int i = 0; i < SingleVerbAudioProcessor::kNumMacroTargets; ++i)
-        audioProcessor.apvts.addParameterListener(specs[static_cast<size_t>(i)].paramID, this);
+    macroAttachment  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(processor.apvts, "macro", macroSlider);
+    mixAttachment    = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(processor.apvts, "mix", mixSlider);
+    drawerAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(processor.apvts, "drawerOpen", editButton);
 
-    const bool open = audioProcessor.apvts.getRawParameterValue("drawerOpen")->load() > 0.5f;
-    expandBtn.setToggleState(open, juce::dontSendNotification);
-    expandBtn.setButtonText(open ? "HIDE" : "EDIT");
-    currentDrawerFrac = open ? 1.0f : 0.0f;
-    targetDrawerFrac  = currentDrawerFrac;
-
-    syncDrawerKnobVisuals();
     updateDrawerVisibility();
-
-    setSize(open ? kExpandedWidth : kCollapsedWidth, kWindowHeight);
-    startTimerHz(60);
+    refreshOverrideHighlights();
+    startTimerHz(20);
 }
 
-SingleVerbAudioProcessorEditor::~SingleVerbAudioProcessorEditor() {
+RedtailsReverbAudioProcessorEditor::~RedtailsReverbAudioProcessorEditor() {
     stopTimer();
-    audioProcessor.apvts.removeParameterListener("drawerOpen", this);
-    audioProcessor.apvts.removeParameterListener("spaceMacro", this);
-    const auto& specs = SingleVerbAudioProcessor::getMacroTargetSpecs();
-    for (int i = 0; i < SingleVerbAudioProcessor::kNumMacroTargets; ++i)
-        audioProcessor.apvts.removeParameterListener(specs[static_cast<size_t>(i)].paramID, this);
     setLookAndFeel(nullptr);
 }
 
-void SingleVerbAudioProcessorEditor::parameterChanged(const juce::String& parameterID, float newValue) {
-    juce::MessageManager::callAsync([safeThis = juce::Component::SafePointer<SingleVerbAudioProcessorEditor>(this),
-                                     parameterID, newValue] {
-        if (safeThis == nullptr)
-            return;
+void RedtailsReverbAudioProcessorEditor::paint(juce::Graphics& g) {
+    const auto bounds = getLocalBounds().toFloat();
+    const auto& theme = lookAndFeel.getTheme();
 
-        if (parameterID == "drawerOpen") {
-            const bool open = newValue > 0.5f;
-            safeThis->expandBtn.setToggleState(open, juce::dontSendNotification);
-            safeThis->expandBtn.setButtonText(open ? "HIDE" : "EDIT");
-            safeThis->targetDrawerFrac = open ? 1.0f : 0.0f;
-            safeThis->updateDrawerVisibility();
-        } else {
-            safeThis->syncDrawerKnobVisuals();
+    juce::ColourGradient chassis(theme.chassisTop, 0.0f, 0.0f, theme.chassisBottom, 0.0f, bounds.getBottom(), false);
+    g.setGradientFill(chassis);
+    g.fillRect(bounds);
+
+    lookAndFeel.drawEndcheek(g, bounds.withWidth(static_cast<float>(kEndcheekWidth)), true);
+    lookAndFeel.drawEndcheek(g, bounds.withTrimmedLeft(bounds.getWidth() - static_cast<float>(kEndcheekWidth)), false);
+
+    auto headerArea = bounds.reduced(static_cast<float>(kEndcheekWidth + 16), 12.0f).removeFromTop(34.0f);
+    g.setColour(juce::Colour(0xfff1f5f9));
+    g.setFont(juce::FontOptions(17.0f, juce::Font::bold));
+    g.drawText(theme.pluginTitle, headerArea.removeFromTop(20.0f), juce::Justification::centredLeft);
+
+    g.setColour(theme.accentColor.withAlpha(0.88f));
+    g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
+    g.drawText(theme.pluginSubtitle, headerArea, juce::Justification::centredLeft);
+
+    // Subtle panel separator between Macro Hero and Mix knob
+    const float innerLeft  = static_cast<float>(kEndcheekWidth + 14);
+    const float innerRight = bounds.getWidth() - static_cast<float>(kEndcheekWidth + 14);
+    const float splitX     = innerLeft + (innerRight - innerLeft) * 0.63f;
+    g.setColour(juce::Colour(0xff262b36));
+    g.drawVerticalLine(static_cast<int>(splitX), 152.0f, static_cast<float>(kCollapsedHeight - 16));
+
+    if (editButton.getToggleState()) {
+        g.setColour(juce::Colour(0xff2c313d));
+        g.drawHorizontalLine(kCollapsedHeight - 2, innerLeft, innerRight);
+    }
+}
+
+void RedtailsReverbAudioProcessorEditor::resized() {
+    auto inner = getLocalBounds().reduced(kEndcheekWidth + 14, 12);
+
+    auto topBar = inner.removeFromTop(34);
+    editButton.setBounds(topBar.removeFromRight(68).reduced(0, 4));
+
+    inner.removeFromTop(8);
+    visualizer.setBounds(inner.removeFromTop(84));
+    inner.removeFromTop(12);
+
+    // Primary 2-knob section (Macro Hero + Dry/Wet Mix)
+    auto mainRow  = inner.removeFromTop(162);
+    auto macroCol = mainRow.removeFromLeft(static_cast<int>(mainRow.getWidth() * 0.63f));
+    mainRow.removeFromLeft(8);
+    auto mixCol   = mainRow;
+
+    macroTitleLabel.setBounds(macroCol.removeFromTop(18));
+    auto endpointsRow = macroCol.removeFromBottom(16);
+    leftEndpointLabel.setBounds(endpointsRow.removeFromLeft(endpointsRow.getWidth() / 2).reduced(6, 0));
+    rightEndpointLabel.setBounds(endpointsRow.reduced(6, 0));
+    macroSlider.setBounds(macroCol.reduced(24, 0));
+
+    mixLabel.setBounds(mixCol.removeFromTop(18));
+    mixCol.removeFromBottom(14);
+    mixSlider.setBounds(mixCol.reduced(14, 6));
+
+    // Slide-out Edit Drawer (5 x 2 grid)
+    if (editButton.getToggleState()) {
+        inner.removeFromTop(14);
+        auto drawerHeader = inner.removeFromTop(22);
+        syncButton.setBounds(drawerHeader.removeFromRight(74));
+        drawerHintLabel.setBounds(drawerHeader);
+
+        inner.removeFromTop(6);
+
+        constexpr size_t kNumTargets = RedtailsReverbAudioProcessor::kNumMacroTargets;
+        constexpr size_t topCount = (kNumTargets + 1) / 2;
+        constexpr size_t botCount = kNumTargets - topCount;
+
+        auto row1 = inner.removeFromTop(82);
+        const int colW1 = row1.getWidth() / static_cast<int>(topCount);
+        for (size_t i = 0; i < topCount; ++i) {
+            auto cell = (i + 1 == topCount) ? row1 : row1.removeFromLeft(colW1);
+            drawerLabels[i].setBounds(cell.removeFromTop(15));
+            drawerSliders[i].setBounds(cell.reduced(2, 0));
         }
-    });
-}
 
-void SingleVerbAudioProcessorEditor::timerCallback() {
-    if (std::abs(currentDrawerFrac - targetDrawerFrac) > 0.002f) {
-        currentDrawerFrac += (targetDrawerFrac - currentDrawerFrac) * 0.28f;
-        if (std::abs(currentDrawerFrac - targetDrawerFrac) <= 0.005f)
-            currentDrawerFrac = targetDrawerFrac;
-
-        const int newW = juce::roundToInt(
-            static_cast<float>(kCollapsedWidth) +
-            currentDrawerFrac * static_cast<float>(kExpandedWidth - kCollapsedWidth));
-
-        if (newW != getWidth())
-            setSize(newW, kWindowHeight);
-        else
-            repaint();
-    }
-}
-
-void SingleVerbAudioProcessorEditor::syncDrawerKnobVisuals() {
-    const float macroVal = audioProcessor.apvts.getRawParameterValue("spaceMacro")->load();
-    const auto& specs = SingleVerbAudioProcessor::getMacroTargetSpecs();
-
-    for (int i = 0; i < SingleVerbAudioProcessor::kNumMacroTargets; ++i) {
-        auto& k = drawerKnobs[static_cast<size_t>(i)];
-        const bool ov = audioProcessor.isParamOverridden(i);
-        k->slider.getProperties().set("overridden", ov);
-
-        if (auto* param = audioProcessor.apvts.getParameter(specs[static_cast<size_t>(i)].paramID)) {
-            const float macroTarget = SingleVerbAudioProcessor::computeMacroTargetValue(i, macroVal);
-            k->slider.getProperties().set("macroTargetPos", param->convertTo0to1(macroTarget));
-        }
-
-        k->label.setColour(juce::Label::textColourId,
-                           ov ? juce::Colour(0xFF4FC3F7) : juce::Colour(0xFFDCD8D0));
-        k->slider.repaint();
-    }
-}
-
-void SingleVerbAudioProcessorEditor::updateDrawerVisibility() {
-    const bool show = (targetDrawerFrac > 0.01f) || (currentDrawerFrac > 0.01f);
-    resetSyncBtn.setVisible(show);
-    for (auto& k : drawerKnobs) {
-        k->slider.setVisible(show);
-        k->label.setVisible(show);
-    }
-}
-
-void SingleVerbAudioProcessorEditor::paint(juce::Graphics& g) {
-    const int w = getWidth();
-    const int h = getHeight();
-    constexpr int cheekW = 24;
-    const float plateX = static_cast<float>(cheekW);
-    const float plateW = static_cast<float>(w - cheekW * 2);
-    const float plateH = static_cast<float>(h);
-
-    // Anodized charcoal-obsidian faceplate base
-    juce::ColourGradient plateGrad(juce::Colour(0xFF23262B), 0.0f, 0.0f,
-                                   juce::Colour(0xFF101114), 0.0f, plateH, false);
-    g.setGradientFill(plateGrad);
-    g.fillRect(cheekW, 0, w - cheekW * 2, h);
-
-    // Overhead studio spotlight wash
-    {
-        const float lightCx = static_cast<float>(kCollapsedWidth) * 0.50f;
-        const float lightCy = 26.0f;
-        const float lightRadius = static_cast<float>(w) * 0.72f;
-
-        juce::ColourGradient overheadSpot(juce::Colour(0xFFF3F5F8).withAlpha(0.11f),
-                                          lightCx, lightCy,
-                                          juce::Colour(0xFF101114).withAlpha(0.0f),
-                                          lightCx + lightRadius, lightCy + lightRadius * 0.85f,
-                                          true);
-        overheadSpot.addColour(0.35, juce::Colour(0xFFE6EAF0).withAlpha(0.06f));
-        g.setGradientFill(overheadSpot);
-        g.fillRect(cheekW, 0, w - cheekW * 2, h);
-    }
-
-    g.setColour(juce::Colours::white.withAlpha(0.10f));
-    g.drawHorizontalLine(0, plateX, plateX + plateW);
-
-    SingleVerbLookAndFeel::drawWalnutCheeks(g, w, h, cheekW);
-
-    // Vintage brass top trim rule across main unit
-    g.setColour(juce::Colour(0xFFD4A44C).withAlpha(0.32f));
-    g.drawHorizontalLine(74, 40.0f, static_cast<float>(kCollapsedWidth - 36));
-    g.setColour(juce::Colours::white.withAlpha(0.05f));
-    g.drawHorizontalLine(75, 40.0f, static_cast<float>(kCollapsedWidth - 36));
-
-    // Upscale Vintage Nameplate
-    {
-        juce::Font devFont(juce::FontOptions(juce::Font::getDefaultSansSerifFontName(), 10.0f, juce::Font::bold));
-        devFont.setExtraKerningFactor(0.26f);
-        g.setFont(devFont);
-        g.setColour(juce::Colour(0xFFD4A44C));
-        g.drawText("REDTAILS AUDIO LAB", 42, 13, 250, 14, juce::Justification::left);
-    }
-    {
-        juce::Font titleFont(juce::FontOptions(juce::Font::getDefaultSerifFontName(), 30.0f, juce::Font::bold));
-        titleFont.setExtraKerningFactor(0.10f);
-        g.setFont(titleFont);
-        g.setColour(juce::Colours::black.withAlpha(0.78f));
-        g.drawText("SINGLE-VERB", 43, 30, 290, 36, juce::Justification::left);
-        g.setColour(juce::Colour(0xFFF7F2E8));
-        g.drawText("SINGLE-VERB", 42, 28, 290, 36, juce::Justification::left);
-    }
-
-    // Bezel around Tail Visualizer
-    g.setColour(juce::Colours::black.withAlpha(0.45f));
-    g.drawRoundedRectangle(40.0f, 85.0f, 388.0f, 104.0f, 4.0f, 1.5f);
-    g.setColour(juce::Colours::white.withAlpha(0.08f));
-    g.drawHorizontalLine(189, 42.0f, 426.0f);
-
-    // Main Control Section Frame
-    auto drawSectionBox = [&](int x, int y, int bw, int bh, const juce::String& title, int titleW) {
-        g.setColour(juce::Colours::black.withAlpha(0.40f));
-        g.drawRoundedRectangle(static_cast<float>(x), static_cast<float>(y) + 1.0f,
-                               static_cast<float>(bw), static_cast<float>(bh), 4.0f, 1.0f);
-
-        g.setColour(juce::Colour(0xFF343840));
-        g.drawRoundedRectangle(static_cast<float>(x), static_cast<float>(y),
-                               static_cast<float>(bw), static_cast<float>(bh), 4.0f, 1.0f);
-
-        g.setColour(juce::Colours::white.withAlpha(0.08f));
-        g.drawHorizontalLine(y, static_cast<float>(x + 4), static_cast<float>(x + bw - 4));
-
-        g.setColour(juce::Colour(0xFF191C20));
-        g.fillRect(x + 10, y - 7, titleW + 8, 14);
-        g.setColour(juce::Colour(0xFFD4A44C).withAlpha(0.88f));
-        g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-        g.drawText(title, x + 12, y - 8, titleW + 4, 16, juce::Justification::centred);
-    };
-
-    drawSectionBox(40, 212, 388, 266, "MACRO CONTROL", 124);
-
-    // Sub-labels under the Small & Bright -> Large & Dark knob
-    g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-    g.setColour(juce::Colour(0xFFE5B869).withAlpha(0.82f));
-    g.drawText("SMALL & BRIGHT",  46, 438, 102, 14, juce::Justification::left);
-    g.setColour(juce::Colour(0xFF8E939D));
-    g.drawText("LARGE & DARK",   152, 438, 102, 14, juce::Justification::right);
-
-    // Vertical seam divider between main chassis and expandable parameter drawer
-    if (w > kCollapsedWidth + 8) {
-        const float seamX = static_cast<float>(kCollapsedWidth - cheekW);
-        g.setColour(juce::Colours::black.withAlpha(0.65f));
-        g.fillRect(seamX, 0.0f, 3.0f, plateH);
-        g.setColour(juce::Colours::white.withAlpha(0.07f));
-        g.drawVerticalLine(static_cast<int>(seamX + 3.0f), 0.0f, plateH);
-
-        // Drawer Section Box
-        const int drawerX = kCollapsedWidth - cheekW + 16;
-        const int drawerW = (w - cheekW) - drawerX - 14;
-        if (drawerW > 60) {
-            drawSectionBox(drawerX, 24, drawerW, h - 50, "MACRO ENGINE PARAMETERS", 184);
-
-            // Legend for cyan pick-up indicator
-            g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-            g.setColour(juce::Colour(0xFF4FC3F7).withAlpha(0.88f));
-            g.drawText("CYAN = MANUAL OVERRIDE (SWEEP SPACE TO PICK UP)",
-                       drawerX + 12, h - 46, drawerW - 110, 14, juce::Justification::left);
+        inner.removeFromTop(6);
+        auto row2 = inner.removeFromTop(82);
+        const int colW2 = row2.getWidth() / static_cast<int>(std::max<size_t>(1, botCount));
+        for (size_t i = 0; i < botCount; ++i) {
+            const size_t idx = topCount + i;
+            auto cell = (i + 1 == botCount) ? row2 : row2.removeFromLeft(colW2);
+            drawerLabels[idx].setBounds(cell.removeFromTop(15));
+            drawerSliders[idx].setBounds(cell.reduced(2, 0));
         }
     }
 }
 
-void SingleVerbAudioProcessorEditor::resized() {
-    // Left Main Unit Layout
-    visualizer.setBounds(41, 86, 386, 102);
-
-    // Expand / Collapse Button on the right side of the main header
-    expandBtn.setBounds(368, 26, 60, 34);
-
-    // Two Large Hardware Knobs inside MACRO CONTROL box
-    spaceKnob.label.setBounds(58, 232, 184, 18);
-    spaceKnob.slider.setBounds(66, 252, 168, 168);
-
-    mixKnob.label.setBounds(258, 248, 152, 18);
-    mixKnob.slider.setBounds(268, 270, 132, 132);
-
-    // Right Drawer: 5 columns x 2 rows of compact silver-top knobs
-    constexpr int drawerStartX = 468;
-    constexpr int drawerStartY = 56;
-    constexpr int colW = 72;
-    constexpr int rowH = 186;
-
-    for (int i = 0; i < SingleVerbAudioProcessor::kNumMacroTargets; ++i) {
-        const int col = i % 5;
-        const int row = i / 5;
-        const int kx = drawerStartX + col * colW;
-        const int ky = drawerStartY + row * rowH;
-
-        drawerKnobs[static_cast<size_t>(i)]->label.setBounds(kx, ky, colW - 4, 15);
-        drawerKnobs[static_cast<size_t>(i)]->slider.setBounds(kx + 2, ky + 18, colW - 8, 92);
+void RedtailsReverbAudioProcessorEditor::updateDrawerVisibility() {
+    const bool open = editButton.getToggleState();
+    drawerHintLabel.setVisible(open);
+    syncButton.setVisible(open);
+    for (size_t i = 0; i < RedtailsReverbAudioProcessor::kNumMacroTargets; ++i) {
+        drawerSliders[i].setVisible(open);
+        drawerLabels[i].setVisible(open);
     }
+    setSize(kWidth, open ? kExpandedHeight : kCollapsedHeight);
+}
 
-    resetSyncBtn.setBounds(748, kWindowHeight - 52, 76, 22);
+void RedtailsReverbAudioProcessorEditor::refreshOverrideHighlights() {
+    const auto& specs = processor.getMacroController().getSpecs();
+    const auto& theme = lookAndFeel.getTheme();
+    const bool anyOv  = processor.getMacroController().hasAnyOverride();
+    syncButton.setEnabled(anyOv);
+
+    for (size_t i = 0; i < RedtailsReverbAudioProcessor::kNumMacroTargets; ++i) {
+        const bool ov = processor.getMacroController().isOverridden(i);
+        const juce::String targetText = ov
+            ? (juce::String::fromUTF8("\xe2\x80\xa2 ") + specs[i].displayName)
+            : juce::String(specs[i].displayName);
+        const juce::Colour targetCol = ov
+            ? theme.accentColor.brighter(0.35f)
+            : juce::Colour(0xffcbd5e1);
+
+        if (drawerLabels[i].getText() != targetText)
+            drawerLabels[i].setText(targetText, juce::dontSendNotification);
+        drawerLabels[i].setColour(juce::Label::textColourId, targetCol);
+    }
+}
+
+void RedtailsReverbAudioProcessorEditor::timerCallback() {
+    if (editButton.getToggleState())
+        refreshOverrideHighlights();
 }

@@ -1,81 +1,108 @@
 #pragma once
 #include <JuceHeader.h>
-#include "PluginProcessor.h"
+#include "UI/SingleSuiteVisualizers.h"
 #include <array>
 #include <cmath>
+#include <algorithm>
 
-class TailVisualizer : public juce::Component, private juce::Timer {
+class ReverbTailVisualizer : public juce::Component, private juce::Timer {
 public:
-    explicit TailVisualizer(SingleVerbAudioProcessor& procRef)
-        : processor(procRef)
+    ReverbTailVisualizer(SingleSuite::VisualizerFIFO& wetAudioFifo,
+                         juce::AudioProcessorValueTreeState& state,
+                         juce::Colour accent)
+        : wetSource(wetAudioFifo),
+          apvts(state),
+          accentColour(accent)
     {
         history.fill(0.0f);
-        startTimerHz(60);
+        startTimerHz(45);
     }
 
-    ~TailVisualizer() override { stopTimer(); }
+    ~ReverbTailVisualizer() override { stopTimer(); }
 
     void paint(juce::Graphics& g) override {
-        auto bounds = getLocalBounds().toFloat();
+        const auto bounds = getLocalBounds().toFloat().reduced(1.0f);
 
-        g.setColour(juce::Colour(0xFF07080A));
-        g.fillRoundedRectangle(bounds, 5.0f);
+        // Dark OLED display surface matching Phase 2 suite visualizers
+        g.setColour(juce::Colour(0xff0f1116));
+        g.fillRoundedRectangle(bounds, 8.0f);
 
-        auto screen = bounds.reduced(3.0f);
-        juce::ColourGradient bgGrad(juce::Colour(0xFF101316), screen.getX(), screen.getY(),
-                                    juce::Colour(0xFF080A0C), screen.getX(), screen.getBottom(), false);
-        g.setGradientFill(bgGrad);
-        g.fillRoundedRectangle(screen, 3.5f);
+        const float x0   = bounds.getX() + 8.0f;
+        const float w    = bounds.getWidth() - 16.0f;
+        const float topY = bounds.getY() + 8.0f;
+        const float botY = bounds.getBottom() - 8.0f;
+        const float h    = botY - topY;
 
-        g.setColour(juce::Colour(0xFFD4A44C).withAlpha(0.08f));
-        for (int i = 1; i < 4; ++i) {
-            const float gy = screen.getY() + screen.getHeight() * (static_cast<float>(i) / 4.0f);
-            g.drawHorizontalLine(static_cast<int>(gy), screen.getX() + 4.0f, screen.getRight() - 4.0f);
+        // Subtle horizontal & vertical grid lines
+        g.setColour(juce::Colour(0xff1e232d));
+        for (int i = 1; i <= 3; ++i) {
+            const float gy = topY + h * (static_cast<float>(i) / 4.0f);
+            g.drawHorizontalLine(static_cast<int>(gy), x0, x0 + w);
         }
-        for (int i = 1; i < 6; ++i) {
-            const float gx = screen.getX() + screen.getWidth() * (static_cast<float>(i) / 6.0f);
-            g.drawVerticalLine(static_cast<int>(gx), screen.getY() + 4.0f, screen.getBottom() - 4.0f);
+        for (int i = 1; i <= 5; ++i) {
+            const float gx = x0 + w * (static_cast<float>(i) / 6.0f);
+            g.drawVerticalLine(static_cast<int>(gx), topY, botY);
         }
 
-        auto plot = screen.reduced(8.0f, 10.0f);
+        const juce::Rectangle<float> plot(x0, topY, w, h);
         drawTheoreticalEnvelope(g, plot);
-        drawLiveTrace(g, plot);
-        drawStatusOverlay(g, screen);
+        drawLiveTailTrace(g, plot);
 
-        g.setColour(juce::Colour(0xFF33353A));
-        g.drawRoundedRectangle(bounds.reduced(0.5f), 5.0f, 1.2f);
+        // Suite outer frame border
+        g.setColour(juce::Colour(0xff262b36));
+        g.drawRoundedRectangle(bounds, 8.0f, 1.0f);
+
+        // Status badges matching DynamicsScopeVisualizer typography
+        const float macro = apvts.getRawParameterValue("macro")->load();
+        const float decay = apvts.getRawParameterValue("decay")->load();
+
+        juce::String character;
+        if (macro < 0.25f)      character = "SMALL & BRIGHT";
+        else if (macro < 0.55f) character = "STUDIO ROOM";
+        else if (macro < 0.80f) character = "CONCERT HALL";
+        else                    character = "CATHEDRAL";
+
+        g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
+        g.setColour(juce::Colour(0xff94a3b8).withAlpha(0.75f));
+        g.drawText(character, bounds.reduced(10.0f, 5.0f), juce::Justification::topLeft);
+
+        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+        g.setColour(accentColour.brighter(0.3f));
+        g.drawText(juce::String(decay, 2) + " s RT60", bounds.reduced(10.0f, 5.0f), juce::Justification::topRight);
     }
 
 private:
     void timerCallback() override {
-        float incoming[64];
-        const int count = processor.getVisualizerFIFO().popAll(incoming, 64);
+        float peak = 0.0f;
+        float val  = 0.0f;
+        bool hasSamples = false;
+
+        while (wetSource.pop(val)) {
+            peak = std::max(peak, val);
+            hasSamples = true;
+        }
 
         constexpr float kMinDb = -54.0f;
         constexpr float kMaxDb = -3.0f;
 
-        if (count > 0) {
-            for (int i = 0; i < count; ++i) {
-                const float db = juce::Decibels::gainToDecibels(incoming[i], kMinDb);
-                const float v  = std::clamp((db - kMinDb) / (kMaxDb - kMinDb), 0.0f, 1.0f);
-
-                smoothedLevel = (v > smoothedLevel) ? (0.65f * v + 0.35f * smoothedLevel)
-                                                    : (0.12f * v + 0.88f * smoothedLevel);
-                history[static_cast<size_t>(writePos)] = smoothedLevel;
-                writePos = (writePos + 1) % kHistorySize;
-            }
+        if (hasSamples) {
+            const float db = juce::Decibels::gainToDecibels(peak, kMinDb);
+            const float norm = std::clamp((db - kMinDb) / (kMaxDb - kMinDb), 0.0f, 1.0f);
+            smoothedLevel = (norm > smoothedLevel) ? (0.68f * norm + 0.32f * smoothedLevel)
+                                                   : (0.14f * norm + 0.86f * smoothedLevel);
         } else {
             smoothedLevel *= 0.88f;
-            history[static_cast<size_t>(writePos)] = smoothedLevel;
-            writePos = (writePos + 1) % kHistorySize;
         }
+
+        history[static_cast<size_t>(head)] = smoothedLevel;
+        head = (head + 1) % kHistorySize;
         repaint();
     }
 
-    void drawTheoreticalEnvelope(juce::Graphics& g, juce::Rectangle<float> plot) {
-        const float preMs = processor.apvts.getRawParameterValue("preDelay")->load();
-        const float decay = processor.apvts.getRawParameterValue("decay")->load();
-        const float size  = processor.apvts.getRawParameterValue("size")->load();
+    void drawTheoreticalEnvelope(juce::Graphics& g, juce::Rectangle<float> plot) const {
+        const float preMs = apvts.getRawParameterValue("preDelay")->load();
+        const float decay = apvts.getRawParameterValue("decay")->load();
+        const float size  = apvts.getRawParameterValue("size")->load();
 
         const float preFrac = std::clamp(preMs / 250.0f, 0.0f, 1.0f) * 0.16f;
         const float startX  = plot.getX() + plot.getWidth() * preFrac;
@@ -88,12 +115,12 @@ private:
         const float effDecay = std::max(0.15f, decay * (0.75f + 0.25f * size));
 
         for (int i = 0; i <= kPoints; ++i) {
-            const float u = static_cast<float>(i) / static_cast<float>(kPoints);
+            const float u    = static_cast<float>(i) / static_cast<float>(kPoints);
             const float tSec = u * 6.0f;
-            const float amp = 0.92f * std::pow(10.0f, -1.8f * tSec / effDecay);
+            const float amp  = 0.88f * std::pow(10.0f, -1.8f * tSec / effDecay);
 
             const float px = startX + u * tailW;
-            const float py = plot.getBottom() - amp * plot.getHeight() * 0.84f;
+            const float py = plot.getBottom() - amp * plot.getHeight() * 0.80f;
             curve.lineTo(px, py);
         }
 
@@ -101,21 +128,21 @@ private:
         fillPath.lineTo(plot.getRight(), plot.getBottom());
         fillPath.closeSubPath();
 
-        g.setColour(juce::Colour(0xFFD4A44C).withAlpha(0.10f));
+        g.setColour(juce::Colour(0xff94a3b8).withAlpha(0.10f));
         g.fillPath(fillPath);
 
-        g.setColour(juce::Colour(0xFFD4A44C).withAlpha(0.45f));
-        g.strokePath(curve, juce::PathStrokeType(1.4f));
+        g.setColour(juce::Colour(0xff94a3b8).withAlpha(0.35f));
+        g.strokePath(curve, juce::PathStrokeType(1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
-    void drawLiveTrace(juce::Graphics& g, juce::Rectangle<float> plot) {
+    void drawLiveTailTrace(juce::Graphics& g, juce::Rectangle<float> plot) const {
         juce::Path trace;
         for (int i = 0; i < kHistorySize; ++i) {
-            const int idx = (writePos + i) % kHistorySize;
+            const int idx     = (head + i) % kHistorySize;
             const float normX = static_cast<float>(i) / static_cast<float>(kHistorySize - 1);
-            const float val = history[static_cast<size_t>(idx)];
-            const float px = plot.getX() + normX * plot.getWidth();
-            const float py = plot.getBottom() - val * plot.getHeight() * 0.92f;
+            const float val   = std::clamp(history[static_cast<size_t>(idx)], 0.0f, 1.0f);
+            const float px    = plot.getX() + normX * plot.getWidth();
+            const float py    = plot.getBottom() - val * plot.getHeight() * 0.88f;
 
             if (i == 0) trace.startNewSubPath(px, py);
             else        trace.lineTo(px, py);
@@ -126,39 +153,19 @@ private:
         fill.lineTo(plot.getX(), plot.getBottom());
         fill.closeSubPath();
 
-        juce::ColourGradient glowGrad(juce::Colour(0xFFFFB732).withAlpha(0.38f), plot.getX(), plot.getY(),
-                                      juce::Colour(0xFFFF8C00).withAlpha(0.02f), plot.getX(), plot.getBottom(), false);
-        g.setGradientFill(glowGrad);
+        g.setColour(accentColour.withAlpha(0.24f));
         g.fillPath(fill);
 
-        g.setColour(juce::Colour(0xFFFFA500).withAlpha(0.35f));
-        g.strokePath(trace, juce::PathStrokeType(4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour(juce::Colour(0xFFFFD67A));
-        g.strokePath(trace, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(accentColour.brighter(0.25f));
+        g.strokePath(trace, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
-    void drawStatusOverlay(juce::Graphics& g, juce::Rectangle<float> screen) {
-        const float macro = processor.apvts.getRawParameterValue("spaceMacro")->load();
-        const float decay = processor.apvts.getRawParameterValue("decay")->load();
+    static constexpr int kHistorySize = 128;
+    SingleSuite::VisualizerFIFO& wetSource;
+    juce::AudioProcessorValueTreeState& apvts;
+    juce::Colour accentColour;
 
-        juce::String character;
-        if (macro < 0.25f)      character = "SMALL & BRIGHT";
-        else if (macro < 0.55f) character = "MEDIUM STUDIO";
-        else if (macro < 0.80f) character = "LARGE HALL";
-        else                    character = "CAVERN & DARK";
-
-        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-        g.setColour(juce::Colour(0xFFE5B869).withAlpha(0.88f));
-        g.drawText(character + "  |  " + juce::String(decay, 2) + "s",
-                   screen.reduced(10.0f, 5.0f), juce::Justification::topRight);
-
-        g.setColour(juce::Colour(0xFFE5B869).withAlpha(0.45f));
-        g.drawText("FDN 8x8", screen.reduced(10.0f, 5.0f), juce::Justification::topLeft);
-    }
-
-    static constexpr int kHistorySize = 140;
-    SingleVerbAudioProcessor& processor;
     std::array<float, kHistorySize> history{};
-    int writePos = 0;
+    int head = 0;
     float smoothedLevel = 0.0f;
 };
