@@ -1,8 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "DSP/MidiCCMapper.h"
-#include "DSP/QuadratureLFO.h"
-#include "DSP/AllPassChain.h"
+#include "DSP/FX/PhaserEngine.h"
 #include "UI/SingleSuiteVisualizers.h"
 
 class RedtailsPhaserAudioProcessor : public juce::AudioProcessor {
@@ -43,18 +42,9 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
     SingleSuite::MidiCCMapper midiMapper;
-    SingleSuite::QuadratureLFO lfo;
-    SingleSuite::AllPassChain apL, apR;
+    SingleSuite::FX::PhaserEngine phaserEngine;
     SingleSuite::VisualizerFIFO audioFIFO;
     SingleSuite::VisualizerFIFO modFIFO;
-
-    juce::SmoothedValue<float> smoothSweep;
-    juce::SmoothedValue<float> smoothFeedback;
-    juce::SmoothedValue<float> smoothMix;
-    juce::SmoothedValue<float> smoothRate;
-    juce::SmoothedValue<float> smoothCenter;
-
-    float fbL = 0.0f, fbR = 0.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RedtailsPhaserAudioProcessor)
 };

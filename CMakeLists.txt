@@ -13,7 +13,7 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
-# Shared header-only core library (UI Theme, LookAndFeel, Visualizers, DSP, MIDI)
+# Shared header-only core library (UI Theme, LookAndFeel, Visualizers, DSP, FX, MIDI)
 add_library(SingleSuiteCore INTERFACE)
 target_include_directories(SingleSuiteCore INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/Shared"
@@ -21,7 +21,7 @@ target_include_directories(SingleSuiteCore INTERFACE
 
 # Helper function to register a Redtails plugin with zero boilerplate (AU + VST3 only)
 function(add_redtails_plugin)
-    cmake_parse_arguments(ARG "" "TARGET_NAME;PRODUCT_NAME;PLUGIN_CODE" "SOURCES" ${ARGN})
+    cmake_parse_arguments(ARG "IS_SYNTH" "TARGET_NAME;PRODUCT_NAME;PLUGIN_CODE" "SOURCES" ${ARGN})
 
     juce_add_plugin(${ARG_TARGET_NAME}
         COMPANY_NAME "Redtails Audio Lab"
@@ -30,7 +30,7 @@ function(add_redtails_plugin)
         PLUGIN_CODE ${ARG_PLUGIN_CODE}
         FORMATS AU VST3
         PRODUCT_NAME "${ARG_PRODUCT_NAME}"
-        IS_SYNTH FALSE
+        IS_SYNTH ${ARG_IS_SYNTH}
         NEEDS_MIDI_INPUT TRUE
         NEEDS_MIDI_OUTPUT FALSE
         IS_MIDI_EFFECT FALSE
@@ -48,6 +48,13 @@ function(add_redtails_plugin)
             JUCE_VST3_CAN_REPLACE_VST2=0
             JUCE_VST3_EMULATE_MIDI_CC_WITH_PARAMETERS=0
     )
+
+    if(ARG_IS_SYNTH)
+        target_compile_definitions(${ARG_TARGET_NAME}
+            PUBLIC
+                JUCE_VST3_CAN_REPLACE_EFFECTS=0
+        )
+    endif()
 
     target_link_libraries(${ARG_TARGET_NAME}
         PRIVATE
@@ -79,3 +86,6 @@ add_subdirectory(Plugins/Redtails-Limiter)
 
 # Phase 3: Spatial Suite
 add_subdirectory(Plugins/Redtails-Reverb)
+
+# Phase 4: Synthesis Suite
+add_subdirectory(Plugins/Redtails-Synth)

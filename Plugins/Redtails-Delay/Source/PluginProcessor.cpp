@@ -46,25 +46,16 @@ bool RedtailsDelayAudioProcessor::isBusesLayoutSupported(const BusesLayout& layo
 }
 
 void RedtailsDelayAudioProcessor::prepareToPlay(double sampleRate, int) {
-    currentSampleRate = sampleRate;
-    delayL.prepare(static_cast<int>(sampleRate * 1.5));
-    delayR.prepare(static_cast<int>(sampleRate * 1.5));
+    SingleSuite::FX::DelayEngine::Parameters initParams;
+    initParams.timeMs    = apvts.getRawParameterValue("timeMs")->load();
+    initParams.feedback  = apvts.getRawParameterValue("feedback")->load();
+    initParams.mix       = apvts.getRawParameterValue("mix")->load();
+    initParams.pingPong  = apvts.getRawParameterValue("pingPong")->load() > 0.5f;
+    initParams.lowCutHz  = apvts.getRawParameterValue("lowCut")->load();
+    initParams.highCutHz = apvts.getRawParameterValue("highCut")->load();
 
-    const float initSamp = apvts.getRawParameterValue("timeMs")->load() * 0.001f * static_cast<float>(sampleRate);
-    tapL.prepare(sampleRate, 35.0f);
-    tapR.prepare(sampleRate, 35.0f);
-    tapL.reset(initSamp);
-    tapR.reset(initSamp);
-
-    hpL.prepare(sampleRate);
-    hpR.prepare(sampleRate);
-    lpL.prepare(sampleRate);
-    lpR.prepare(sampleRate);
-
-    smoothFeedback.reset(sampleRate, 0.025);
-    smoothMix.reset(sampleRate, 0.020);
-    smoothFeedback.setCurrentAndTargetValue(apvts.getRawParameterValue("feedback")->load());
-    smoothMix.setCurrentAndTargetValue(apvts.getRawParameterValue("mix")->load());
+    delayEngine.setParameters(initParams);
+    delayEngine.prepare(sampleRate);
 }
 
 void RedtailsDelayAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
@@ -75,69 +66,25 @@ void RedtailsDelayAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         midiMessages.clear();
     }
 
-    const int numSamples = buffer.getNumSamples();
-    const int numIn = getTotalNumInputChannels();
-    if (buffer.getNumChannels() < 2 || numSamples == 0)
+    if (buffer.getNumChannels() < 2 || buffer.getNumSamples() == 0)
         return;
 
-    const float timeMs = apvts.getRawParameterValue("timeMs")->load();
-    const float baseFb = apvts.getRawParameterValue("feedback")->load();
-    const float targetFb = midiMapper.isSustainActive() ? 0.96f : baseFb;
-    const bool pingPong = apvts.getRawParameterValue("pingPong")->load() > 0.5f;
+    SingleSuite::FX::DelayEngine::Parameters p;
+    p.timeMs      = apvts.getRawParameterValue("timeMs")->load();
+    p.feedback    = apvts.getRawParameterValue("feedback")->load();
+    p.mix         = apvts.getRawParameterValue("mix")->load();
+    p.pingPong    = apvts.getRawParameterValue("pingPong")->load() > 0.5f;
+    p.lowCutHz    = apvts.getRawParameterValue("lowCut")->load();
+    p.highCutHz   = apvts.getRawParameterValue("highCut")->load();
+    p.sustainHold = midiMapper.isSustainActive();
 
-    vizDelayMs.store(timeMs, std::memory_order_relaxed);
-    vizFeedback.store(targetFb, std::memory_order_relaxed);
-    vizPingPong.store(pingPong, std::memory_order_relaxed);
+    delayEngine.setParameters(p);
+    const auto telemetry = delayEngine.process(buffer, getTotalNumInputChannels());
 
-    const float srF = static_cast<float>(currentSampleRate);
-    const float delaySamp = timeMs * 0.001f * srF;
-    tapL.setTarget(delaySamp);
-    tapR.setTarget(delaySamp);
-
-    smoothFeedback.setTargetValue(targetFb);
-    smoothMix.setTargetValue(apvts.getRawParameterValue("mix")->load());
-
-    const float lowHz  = apvts.getRawParameterValue("lowCut")->load();
-    const float highHz = apvts.getRawParameterValue("highCut")->load();
-    hpL.setCutoffHz(lowHz);
-    hpR.setCutoffHz(lowHz);
-    lpL.setCutoffHz(highHz);
-    lpR.setCutoffHz(highHz);
-
-    float* chL = buffer.getWritePointer(0);
-    float* chR = buffer.getWritePointer(1);
-
-    float blockPeak = 0.0f;
-
-    for (int i = 0; i < numSamples; ++i) {
-        const float dryL = chL[i];
-        const float dryR = (numIn > 1) ? chR[i] : dryL;
-
-        const float fb  = smoothFeedback.getNextValue();
-        const float mix = smoothMix.getNextValue();
-
-        const float readL = lpL.process(hpL.process(tapL.read(delayL)));
-        const float readR = lpR.process(hpR.process(tapR.read(delayR)));
-
-        if (pingPong) {
-            const float monoIn = 0.5f * (dryL + dryR);
-            delayL.push(std::tanh(monoIn + readR * fb));
-            delayR.push(std::tanh(readL * fb));
-        } else {
-            delayL.push(std::tanh(dryL + readL * fb));
-            delayR.push(std::tanh(dryR + readR * fb));
-        }
-
-        const float dryGain = std::cos(mix * juce::MathConstants<float>::halfPi);
-        const float wetGain = std::sin(mix * juce::MathConstants<float>::halfPi);
-
-        chL[i] = dryL * dryGain + readL * wetGain;
-        chR[i] = dryR * dryGain + readR * wetGain;
-
-        blockPeak = std::max(blockPeak, std::max(std::abs(dryL), std::abs(dryR)));
-    }
-
-    audioFIFO.push(blockPeak);
+    vizDelayMs.store(p.timeMs, std::memory_order_relaxed);
+    vizFeedback.store(telemetry.activeFeedback, std::memory_order_relaxed);
+    vizPingPong.store(p.pingPong, std::memory_order_relaxed);
+    audioFIFO.push(telemetry.blockPeak);
 }
 
 void RedtailsDelayAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {

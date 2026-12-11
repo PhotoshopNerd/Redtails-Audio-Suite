@@ -46,22 +46,7 @@ bool RedtailsPhaserAudioProcessor::isBusesLayoutSupported(const BusesLayout& lay
 }
 
 void RedtailsPhaserAudioProcessor::prepareToPlay(double sampleRate, int) {
-    lfo.prepare(sampleRate);
-    apL.prepare(sampleRate);
-    apR.prepare(sampleRate);
-    fbL = fbR = 0.0f;
-
-    smoothSweep.reset(sampleRate, 0.025);
-    smoothFeedback.reset(sampleRate, 0.025);
-    smoothMix.reset(sampleRate, 0.020);
-    smoothRate.reset(sampleRate, 0.025);
-    smoothCenter.reset(sampleRate, 0.030);
-
-    smoothSweep.setCurrentAndTargetValue(apvts.getRawParameterValue("sweep")->load());
-    smoothFeedback.setCurrentAndTargetValue(apvts.getRawParameterValue("feedback")->load());
-    smoothMix.setCurrentAndTargetValue(apvts.getRawParameterValue("mix")->load());
-    smoothRate.setCurrentAndTargetValue(apvts.getRawParameterValue("rate")->load());
-    smoothCenter.setCurrentAndTargetValue(apvts.getRawParameterValue("centerFreq")->load());
+    phaserEngine.prepare(sampleRate);
 }
 
 void RedtailsPhaserAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
@@ -72,60 +57,25 @@ void RedtailsPhaserAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer
         midiMessages.clear();
     }
 
-    const int numSamples = buffer.getNumSamples();
-    const int numIn = getTotalNumInputChannels();
-    if (buffer.getNumChannels() < 2 || numSamples == 0)
+    if (buffer.getNumChannels() < 2 || buffer.getNumSamples() == 0)
         return;
 
-    const float baseFb = apvts.getRawParameterValue("feedback")->load();
-    const float targetFb = midiMapper.isSustainActive() ? std::min(0.90f, baseFb + 0.28f) : baseFb;
-
-    smoothSweep.setTargetValue(apvts.getRawParameterValue("sweep")->load());
-    smoothFeedback.setTargetValue(targetFb);
-    smoothMix.setTargetValue(apvts.getRawParameterValue("mix")->load());
-    smoothRate.setTargetValue(apvts.getRawParameterValue("rate")->load());
-    smoothCenter.setTargetValue(apvts.getRawParameterValue("centerFreq")->load());
-
     const int stageIdx = std::clamp(static_cast<int>(apvts.getRawParameterValue("stages")->load()), 0, 2);
-    const int numStages = (stageIdx == 0) ? 4 : (stageIdx == 1 ? 6 : 8);
 
-    float* chL = buffer.getWritePointer(0);
-    float* chR = buffer.getWritePointer(1);
+    SingleSuite::FX::PhaserEngine::Parameters p;
+    p.sweep        = apvts.getRawParameterValue("sweep")->load();
+    p.feedback     = apvts.getRawParameterValue("feedback")->load();
+    p.mix          = apvts.getRawParameterValue("mix")->load();
+    p.numStages    = (stageIdx == 0) ? 4 : (stageIdx == 1 ? 6 : 8);
+    p.rateHz       = apvts.getRawParameterValue("rate")->load();
+    p.centerFreqHz = apvts.getRawParameterValue("centerFreq")->load();
+    p.sustainBoost = midiMapper.isSustainActive();
 
-    float blockPeak = 0.0f;
-    float lastMod = 0.5f;
+    phaserEngine.setParameters(p);
+    const auto telemetry = phaserEngine.process(buffer, getTotalNumInputChannels());
 
-    for (int i = 0; i < numSamples; ++i) {
-        const float dryL = chL[i];
-        const float dryR = (numIn > 1) ? chR[i] : dryL;
-
-        lfo.setRateHz(smoothRate.getNextValue());
-        const float sweep = smoothSweep.getNextValue();
-        const float fb = smoothFeedback.getNextValue();
-        const float center = smoothCenter.getNextValue();
-        const float mix = smoothMix.getNextValue();
-
-        float modL = 0.5f, modR = 0.5f;
-        lfo.nextStereo(SingleSuite::LFOWaveform::Sine, 0.25f, modL, modR);
-        lastMod = 0.5f + (modL - 0.5f) * sweep;
-
-        // Exponential frequency sweep (+/- 2.2 octaves at full sweep)
-        const float freqL = center * std::pow(2.0f, (modL - 0.5f) * 4.4f * sweep);
-        const float freqR = center * std::pow(2.0f, (modR - 0.5f) * 4.4f * sweep);
-
-        const float wetL = apL.process(std::tanh(dryL + fbL * fb), freqL, numStages);
-        const float wetR = apR.process(std::tanh(dryR + fbR * fb), freqR, numStages);
-        fbL = wetL;
-        fbR = wetR;
-
-        chL[i] = dryL + (wetL - dryL) * mix;
-        chR[i] = dryR + (wetR - dryR) * mix;
-
-        blockPeak = std::max(blockPeak, std::max(std::abs(chL[i]), std::abs(chR[i])));
-    }
-
-    audioFIFO.push(blockPeak);
-    modFIFO.push(lastMod);
+    audioFIFO.push(telemetry.blockPeak);
+    modFIFO.push(telemetry.lastMod);
 }
 
 void RedtailsPhaserAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {

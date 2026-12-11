@@ -1,9 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "DSP/MidiCCMapper.h"
-#include "DSP/QuadratureLFO.h"
-#include "DSP/ModDelayLine.h"
-#include "DSP/OnePoleFilter.h"
+#include "DSP/FX/ChorusEngine.h"
 #include "UI/SingleSuiteVisualizers.h"
 
 class RedtailsChorusAudioProcessor : public juce::AudioProcessor {
@@ -44,18 +42,9 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
     SingleSuite::MidiCCMapper midiMapper;
-    SingleSuite::QuadratureLFO lfo;
-    SingleSuite::ModDelayLine delayL, delayR;
-    SingleSuite::OnePoleHP hpL, hpR;
-    SingleSuite::OnePoleLP lpL, lpR;
+    SingleSuite::FX::ChorusEngine chorusEngine;
     SingleSuite::VisualizerFIFO audioFIFO;
     SingleSuite::VisualizerFIFO modFIFO;
-
-    juce::SmoothedValue<float> smoothDepth;
-    juce::SmoothedValue<float> smoothRate;
-    juce::SmoothedValue<float> smoothMix;
-    juce::SmoothedValue<float> smoothSpread;
-    double currentSampleRate = 48000.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RedtailsChorusAudioProcessor)
 };

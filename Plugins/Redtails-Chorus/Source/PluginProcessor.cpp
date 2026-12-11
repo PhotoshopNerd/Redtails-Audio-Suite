@@ -49,24 +49,7 @@ bool RedtailsChorusAudioProcessor::isBusesLayoutSupported(const BusesLayout& lay
 }
 
 void RedtailsChorusAudioProcessor::prepareToPlay(double sampleRate, int) {
-    currentSampleRate = sampleRate;
-    lfo.prepare(sampleRate);
-    delayL.prepare(static_cast<int>(sampleRate * 0.06));
-    delayR.prepare(static_cast<int>(sampleRate * 0.06));
-    hpL.prepare(sampleRate);
-    hpR.prepare(sampleRate);
-    lpL.prepare(sampleRate);
-    lpR.prepare(sampleRate);
-
-    smoothDepth.reset(sampleRate, 0.025);
-    smoothRate.reset(sampleRate, 0.025);
-    smoothMix.reset(sampleRate, 0.020);
-    smoothSpread.reset(sampleRate, 0.025);
-
-    smoothDepth.setCurrentAndTargetValue(apvts.getRawParameterValue("depth")->load());
-    smoothRate.setCurrentAndTargetValue(apvts.getRawParameterValue("rate")->load());
-    smoothMix.setCurrentAndTargetValue(apvts.getRawParameterValue("mix")->load());
-    smoothSpread.setCurrentAndTargetValue(apvts.getRawParameterValue("spread")->load());
+    chorusEngine.prepare(sampleRate);
 }
 
 void RedtailsChorusAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
@@ -77,84 +60,24 @@ void RedtailsChorusAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer
         midiMessages.clear();
     }
 
-    const int numSamples = buffer.getNumSamples();
-    const int numIn = getTotalNumInputChannels();
-    if (buffer.getNumChannels() < 2 || numSamples == 0)
+    if (buffer.getNumChannels() < 2 || buffer.getNumSamples() == 0)
         return;
 
-    const float baseDepth = apvts.getRawParameterValue("depth")->load();
-    const float targetDepth = midiMapper.isSustainActive() ? std::min(1.0f, baseDepth * 1.35f + 0.15f) : baseDepth;
+    SingleSuite::FX::ChorusEngine::Parameters p;
+    p.depth        = apvts.getRawParameterValue("depth")->load();
+    p.rateHz       = apvts.getRawParameterValue("rate")->load();
+    p.mix          = apvts.getRawParameterValue("mix")->load();
+    p.fourVoices   = static_cast<int>(apvts.getRawParameterValue("voices")->load()) > 0;
+    p.spread       = apvts.getRawParameterValue("spread")->load();
+    p.highPassHz   = apvts.getRawParameterValue("highPass")->load();
+    p.toneHz       = apvts.getRawParameterValue("tone")->load();
+    p.sustainBoost = midiMapper.isSustainActive();
 
-    smoothDepth.setTargetValue(targetDepth);
-    smoothRate.setTargetValue(apvts.getRawParameterValue("rate")->load());
-    smoothMix.setTargetValue(apvts.getRawParameterValue("mix")->load());
-    smoothSpread.setTargetValue(apvts.getRawParameterValue("spread")->load());
+    chorusEngine.setParameters(p);
+    const auto telemetry = chorusEngine.process(buffer, getTotalNumInputChannels());
 
-    const bool fourVoices = static_cast<int>(apvts.getRawParameterValue("voices")->load()) > 0;
-    const float hpHz = apvts.getRawParameterValue("highPass")->load();
-    const float lpHz = apvts.getRawParameterValue("tone")->load();
-    hpL.setCutoffHz(hpHz);
-    hpR.setCutoffHz(hpHz);
-    lpL.setCutoffHz(lpHz);
-    lpR.setCutoffHz(lpHz);
-
-    const float srF = static_cast<float>(currentSampleRate);
-    const float baseMs[4]  = { 11.2f, 15.7f, 19.3f, 23.8f };
-    const float sweepSamp  = 0.0045f * srF;
-
-    float* chL = buffer.getWritePointer(0);
-    float* chR = buffer.getWritePointer(1);
-
-    float blockPeak = 0.0f;
-    float lastMod = 0.5f;
-
-    for (int i = 0; i < numSamples; ++i) {
-        const float dryL = chL[i];
-        const float dryR = (numIn > 1) ? chR[i] : dryL;
-
-        lfo.setRateHz(smoothRate.getNextValue());
-        const float depth = smoothDepth.getNextValue();
-        const float spread = smoothSpread.getNextValue();
-        const float mix = smoothMix.getNextValue();
-
-        delayL.push(dryL);
-        delayR.push(dryR);
-
-        const float s0 = lfo.sampleSineAtOffset(0.00f);
-        const float s1 = lfo.sampleSineAtOffset(0.50f);
-        const float s2 = lfo.sampleSineAtOffset(0.25f);
-        const float s3 = lfo.sampleSineAtOffset(0.75f);
-        lfo.advance();
-
-        lastMod = 0.5f + 0.45f * s0 * depth;
-
-        const float v0 = delayL.read(baseMs[0] * 0.001f * srF + s0 * depth * sweepSamp);
-        const float v1 = delayR.read(baseMs[1] * 0.001f * srF + s1 * depth * sweepSamp);
-
-        float wetL = v0;
-        float wetR = v1;
-
-        if (fourVoices) {
-            const float v2 = delayL.read(baseMs[2] * 0.001f * srF + s2 * depth * sweepSamp);
-            const float v3 = delayR.read(baseMs[3] * 0.001f * srF + s3 * depth * sweepSamp);
-            wetL = 0.5f * (v0 + v2);
-            wetR = 0.5f * (v1 + v3);
-        }
-
-        // Stereo spread (Mid/Side)
-        const float mid  = 0.5f * (wetL + wetR);
-        const float side = 0.5f * (wetL - wetR) * spread;
-        wetL = lpL.process(hpL.process(mid + side));
-        wetR = lpR.process(hpR.process(mid - side));
-
-        chL[i] = dryL + (wetL - dryL) * mix;
-        chR[i] = dryR + (wetR - dryR) * mix;
-
-        blockPeak = std::max(blockPeak, std::max(std::abs(chL[i]), std::abs(chR[i])));
-    }
-
-    audioFIFO.push(blockPeak);
-    modFIFO.push(lastMod);
+    audioFIFO.push(telemetry.blockPeak);
+    modFIFO.push(telemetry.lastMod);
 }
 
 void RedtailsChorusAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {

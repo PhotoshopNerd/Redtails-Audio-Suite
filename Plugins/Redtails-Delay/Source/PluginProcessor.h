@@ -2,8 +2,7 @@
 #include <JuceHeader.h>
 #include <atomic>
 #include "DSP/MidiCCMapper.h"
-#include "DSP/ModDelayLine.h"
-#include "DSP/OnePoleFilter.h"
+#include "DSP/FX/DelayEngine.h"
 #include "UI/SingleSuiteVisualizers.h"
 
 class RedtailsDelayAudioProcessor : public juce::AudioProcessor {
@@ -46,19 +45,12 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
     SingleSuite::MidiCCMapper midiMapper;
-    SingleSuite::ModDelayLine delayL, delayR;
-    SingleSuite::PitchFreeDelayTap tapL, tapR;
-    SingleSuite::OnePoleHP hpL, hpR;
-    SingleSuite::OnePoleLP lpL, lpR;
+    SingleSuite::FX::DelayEngine delayEngine;
     SingleSuite::VisualizerFIFO audioFIFO;
 
     std::atomic<float> vizDelayMs  { 350.0f };
     std::atomic<float> vizFeedback { 0.45f };
     std::atomic<bool>  vizPingPong { false };
-
-    juce::SmoothedValue<float> smoothFeedback;
-    juce::SmoothedValue<float> smoothMix;
-    double currentSampleRate = 48000.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RedtailsDelayAudioProcessor)
 };
