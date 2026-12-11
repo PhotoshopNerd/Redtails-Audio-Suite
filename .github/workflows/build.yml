@@ -21,6 +21,17 @@ on:
           - RedtailsPhaser
           - RedtailsDelay
           - RedtailsEcho
+          - RedtailsGate
+          - RedtailsExpander
+          - RedtailsCompressor
+          - RedtailsTransient
+          - RedtailsLimiter
+          - RedtailsReverb
+          - RedtailsSynth
+          - RedtailsSaturator
+          - RedtailsFilter
+          - RedtailsDeEsser
+          - RedtailsRotary
 
 jobs:
   build:
