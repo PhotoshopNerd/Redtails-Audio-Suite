@@ -1,0 +1,71 @@
+name: Build Redtails Synth & Shared FX
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      build_scope:
+        description: 'Targets to build'
+        required: true
+        default: 'SYNTH_AND_SHARED_FX'
+        type: choice
+        options:
+          - SYNTH_AND_SHARED_FX
+          - SYNTH_ONLY
+
+jobs:
+  build:
+    name: Build Redtails Synth (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: Windows
+            cmake_args: -A x64
+            upload_paths: |
+              build/Plugins/*/*_artefacts/Release/VST3
+          - os: macos-latest
+            platform: macOS
+            cmake_args: -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+            upload_paths: |
+              build/Plugins/*/*_artefacts/Release/VST3
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
+
+      - name: Build Redtails Synth and Shared FX Targets
+        shell: bash
+        run: |
+          SCOPE="${{ github.event.inputs.build_scope }}"
+          JOBS=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
+
+          if [ "$SCOPE" = "SYNTH_ONLY" ]; then
+            TARGETS=(RedtailsSynth_All)
+          else
+            TARGETS=(
+              RedtailsSynth_All
+              RedtailsChorus_All
+              RedtailsDelay_All
+              RedtailsPhaser_All
+              RedtailsReverb_All
+            )
+          fi
+
+          cmake --build build --config Release --parallel "$JOBS" --target "${TARGETS[@]}"
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Redtails-Synth-${{ matrix.platform }}
+          path: ${{ matrix.upload_paths }}
+          if-no-files-found: error
