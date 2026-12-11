@@ -26,6 +26,7 @@ on:
           - RedtailsCompressor
           - RedtailsTransient
           - RedtailsLimiter
+          - RedtailsReverb
 
 jobs:
   build-macos-vst3:
@@ -61,7 +62,8 @@ jobs:
               RedtailsExpander_VST3 \
               RedtailsCompressor_VST3 \
               RedtailsTransient_VST3 \
-              RedtailsLimiter_VST3
+              RedtailsLimiter_VST3 \
+              RedtailsReverb_VST3
           else
             cmake --build build --config Release --parallel "$JOBS" --target "${TARGET}_VST3"
           fi
