@@ -4,7 +4,7 @@ namespace {
 SingleSuite::PluginTheme makeDelayTheme() {
     SingleSuite::PluginTheme t;
     t.pluginTitle    = "REDTAILS DELAY";
-    t.pluginSubtitle = "REDTAILS AUDIO LAB  •  CLEAN DIGITAL DELAY";
+    t.pluginSubtitle = "REDTAILS AUDIO LAB  \xE2\x80\xA2  TEMPO-SYNCED DIGITAL DELAY";
     t.accentColor    = juce::Colour(0xff10b981); // Emerald Green
     t.accentGlow     = juce::Colour(0xff34d399);
     t.chassisTop     = juce::Colour(0xff171f1d);
@@ -39,9 +39,28 @@ RedtailsDelayAudioProcessorEditor::RedtailsDelayAudioProcessorEditor(RedtailsDel
     setupKnob(feedbackSlider, feedbackLabel, "FEEDBACK", "");
     setupKnob(mixSlider,      mixLabel,      "MIX",      "");
 
+    // Synced subdivision rotary knob (shares the TIME slot when BPM Sync is ON)
+    syncDivSlider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+    syncDivSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 70, 18);
+    syncDivSlider.textFromValueFunction = [](double v) {
+        const auto& labels = RedtailsDelayAudioProcessor::getSyncDivisionLabels();
+        const int idx = juce::jlimit(0, labels.size() - 1, juce::roundToInt(v));
+        return labels[idx];
+    };
+    syncDivSlider.valueFromTextFunction = [](const juce::String& t) {
+        const auto& labels = RedtailsDelayAudioProcessor::getSyncDivisionLabels();
+        const int idx = labels.indexOf(t.trim());
+        return static_cast<double>(idx >= 0 ? idx : 5);
+    };
+    addAndMakeVisible(syncDivSlider);
+
     editButton.setClickingTogglesState(true);
     editButton.onClick = [this] { updateDrawerVisibility(); };
     addAndMakeVisible(editButton);
+
+    bpmSyncButton.setClickingTogglesState(true);
+    bpmSyncButton.onClick = [this] { updateTimeControlVisibility(); };
+    addAndMakeVisible(bpmSyncButton);
 
     pingPongButton.setClickingTogglesState(true);
     addAndMakeVisible(pingPongButton);
@@ -49,14 +68,17 @@ RedtailsDelayAudioProcessorEditor::RedtailsDelayAudioProcessorEditor(RedtailsDel
     setupKnob(lowCutSlider,  lowCutLabel,  "LOW CUT",  " Hz");
     setupKnob(highCutSlider, highCutLabel, "HIGH CUT", " Hz");
 
-    timeAtt   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "timeMs", timeSlider);
-    fbAtt     = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "feedback", feedbackSlider);
-    mixAtt    = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "mix", mixSlider);
-    lowAtt    = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "lowCut", lowCutSlider);
-    highAtt   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "highCut", highCutSlider);
-    ppAtt     = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.apvts, "pingPong", pingPongButton);
-    drawerAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.apvts, "drawerOpen", editButton);
+    timeAtt    = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "timeMs", timeSlider);
+    syncDivAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "syncDiv", syncDivSlider);
+    fbAtt      = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "feedback", feedbackSlider);
+    mixAtt     = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "mix", mixSlider);
+    lowAtt     = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "lowCut", lowCutSlider);
+    highAtt    = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "highCut", highCutSlider);
+    syncAtt    = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.apvts, "bpmSync", bpmSyncButton);
+    ppAtt      = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.apvts, "pingPong", pingPongButton);
+    drawerAtt  = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(p.apvts, "drawerOpen", editButton);
 
+    updateTimeControlVisibility();
     updateDrawerVisibility();
 }
 
@@ -64,8 +86,19 @@ RedtailsDelayAudioProcessorEditor::~RedtailsDelayAudioProcessorEditor() {
     setLookAndFeel(nullptr);
 }
 
+void RedtailsDelayAudioProcessorEditor::updateTimeControlVisibility() {
+    const bool synced = bpmSyncButton.getToggleState();
+    syncDivSlider.setVisible(synced);
+    timeSlider.setVisible(!synced);
+    if (synced)
+        syncDivSlider.updateText();
+    else
+        timeSlider.updateText();
+}
+
 void RedtailsDelayAudioProcessorEditor::updateDrawerVisibility() {
     const bool open = editButton.getToggleState();
+    bpmSyncButton.setVisible(open);
     pingPongButton.setVisible(open);
     lowCutSlider.setVisible(open);
     lowCutLabel.setVisible(open);
@@ -119,7 +152,12 @@ void RedtailsDelayAudioProcessorEditor::resized() {
         s.setBounds(cell.reduced(6, 2));
     };
 
-    layoutKnob(knobRow.removeFromLeft(colW), timeSlider,     timeLabel);
+    auto timeCell = knobRow.removeFromLeft(colW);
+    timeLabel.setBounds(timeCell.removeFromTop(18));
+    auto timeKnobBounds = timeCell.reduced(6, 2);
+    timeSlider.setBounds(timeKnobBounds);
+    syncDivSlider.setBounds(timeKnobBounds);
+
     layoutKnob(knobRow.removeFromLeft(colW), feedbackSlider, feedbackLabel);
     layoutKnob(knobRow,                      mixSlider,      mixLabel);
 
@@ -128,8 +166,10 @@ void RedtailsDelayAudioProcessorEditor::resized() {
         auto drawerRow = inner.removeFromTop(96);
         const int dCol = drawerRow.getWidth() / 3;
 
-        auto c1 = drawerRow.removeFromLeft(dCol);
-        pingPongButton.setBounds(c1.reduced(16, 28));
+        auto c1 = drawerRow.removeFromLeft(dCol).reduced(16, 10);
+        bpmSyncButton.setBounds(c1.removeFromTop(32));
+        c1.removeFromTop(10);
+        pingPongButton.setBounds(c1.removeFromTop(32));
 
         layoutKnob(drawerRow.removeFromLeft(dCol), lowCutSlider,  lowCutLabel);
         layoutKnob(drawerRow,                      highCutSlider, highCutLabel);

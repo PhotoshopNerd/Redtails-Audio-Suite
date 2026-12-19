@@ -39,6 +39,10 @@ public:
         hpR.prepare(sampleRate);
         lpL.prepare(sampleRate);
         lpR.prepare(sampleRate);
+        hpL.setCutoffHz(params.lowCutHz);
+        hpR.setCutoffHz(params.lowCutHz);
+        lpL.setCutoffHz(params.highCutHz);
+        lpR.setCutoffHz(params.highCutHz);
 
         smoothFeedback.reset(sampleRate, 0.025);
         smoothMix.reset(sampleRate, 0.020);
@@ -111,7 +115,7 @@ public:
             chL[i] = dryL * dryGain + readL * wetGain;
             chR[i] = dryR * dryGain + readR * wetGain;
 
-            out.blockPeak = std::max(out.blockPeak, std::max(std::abs(dryL), std::abs(dryR)));
+            out.blockPeak = std::max(out.blockPeak, std::max(std::abs(chL[i]), std::abs(chR[i])));
         }
 
         return out;

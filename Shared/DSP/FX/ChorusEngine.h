@@ -35,16 +35,22 @@ public:
         hpR.prepare(sampleRate);
         lpL.prepare(sampleRate);
         lpR.prepare(sampleRate);
+        hpL.setCutoffHz(params.highPassHz);
+        hpR.setCutoffHz(params.highPassHz);
+        lpL.setCutoffHz(params.toneHz);
+        lpR.setCutoffHz(params.toneHz);
 
         smoothDepth.reset(sampleRate, 0.025);
         smoothRate.reset(sampleRate, 0.025);
         smoothMix.reset(sampleRate, 0.020);
         smoothSpread.reset(sampleRate, 0.025);
+        smoothVoiceBlend.reset(sampleRate, 0.020);
 
         smoothDepth.setCurrentAndTargetValue(params.depth);
         smoothRate.setCurrentAndTargetValue(params.rateHz);
         smoothMix.setCurrentAndTargetValue(params.mix);
         smoothSpread.setCurrentAndTargetValue(params.spread);
+        smoothVoiceBlend.setCurrentAndTargetValue(params.fourVoices ? 1.0f : 0.0f);
     }
 
     void reset() {
@@ -67,6 +73,7 @@ public:
         smoothRate.setTargetValue(params.rateHz);
         smoothMix.setTargetValue(params.mix);
         smoothSpread.setTargetValue(params.spread);
+        smoothVoiceBlend.setTargetValue(params.fourVoices ? 1.0f : 0.0f);
 
         hpL.setCutoffHz(params.highPassHz);
         hpR.setCutoffHz(params.highPassHz);
@@ -95,6 +102,7 @@ public:
             const float depth = smoothDepth.getNextValue();
             const float spread = smoothSpread.getNextValue();
             const float mix = smoothMix.getNextValue();
+            const float voiceBlend = smoothVoiceBlend.getNextValue();
 
             delayL.push(dryL);
             delayR.push(dryR);
@@ -113,11 +121,13 @@ public:
             float wetL = v0;
             float wetR = v1;
 
-            if (params.fourVoices) {
+            if (voiceBlend > 0.0001f) {
                 const float v2 = delayL.read(baseMs[2] * 0.001f * srF + s2 * depth * sweepSamp);
                 const float v3 = delayR.read(baseMs[3] * 0.001f * srF + s3 * depth * sweepSamp);
-                wetL = 0.5f * (v0 + v2);
-                wetR = 0.5f * (v1 + v3);
+                const float fourL = 0.5f * (v0 + v2);
+                const float fourR = 0.5f * (v1 + v3);
+                wetL = v0 + voiceBlend * (fourL - v0);
+                wetR = v1 + voiceBlend * (fourR - v1);
             }
 
             const float mid  = 0.5f * (wetL + wetR);
@@ -143,7 +153,7 @@ private:
     SingleSuite::OnePoleHP hpL, hpR;
     SingleSuite::OnePoleLP lpL, lpR;
 
-    juce::SmoothedValue<float> smoothDepth, smoothRate, smoothMix, smoothSpread;
+    juce::SmoothedValue<float> smoothDepth, smoothRate, smoothMix, smoothSpread, smoothVoiceBlend;
 };
 
 } // namespace SingleSuite::FX

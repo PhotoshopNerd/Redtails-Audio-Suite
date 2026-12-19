@@ -6,10 +6,10 @@
 
 namespace SingleSuite {
 
-// Up to 8 cascaded 1st-order all-pass stages for classic analog phaser sweeps
+// Up to 12 cascaded 1st-order all-pass stages for classic analog phaser sweeps
 class AllPassChain {
 public:
-    static constexpr int kMaxStages = 8;
+    static constexpr int kMaxStages = 12;
 
     void prepare(double sr) noexcept {
         sampleRate = std::max(1.0f, static_cast<float>(sr));

@@ -1,6 +1,31 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+const juce::StringArray& RedtailsDelayAudioProcessor::getSyncDivisionLabels() {
+    static const juce::StringArray labels {
+        "1/16", "1/8T", "1/8", "1/8d", "1/4T", "1/4", "1/4d", "1/2T", "1/2", "1/2d", "1/1"
+    };
+    return labels;
+}
+
+float RedtailsDelayAudioProcessor::getSyncDivisionBeats(int index) noexcept {
+    static constexpr std::array<float, kNumSyncDivisions> beats {
+        0.25f,         // 1/16
+        1.0f / 3.0f,   // 1/8T
+        0.5f,          // 1/8
+        0.75f,         // 1/8d
+        2.0f / 3.0f,   // 1/4T
+        1.0f,          // 1/4
+        1.5f,          // 1/4d
+        4.0f / 3.0f,   // 1/2T
+        2.0f,          // 1/2
+        3.0f,          // 1/2d
+        4.0f           // 1/1
+    };
+    const int clamped = std::clamp(index, 0, kNumSyncDivisions - 1);
+    return beats[static_cast<size_t>(clamped)];
+}
+
 RedtailsDelayAudioProcessor::RedtailsDelayAudioProcessor()
     : AudioProcessor(BusesProperties()
                      .withInput("Input", juce::AudioChannelSet::stereo(), true)
@@ -13,6 +38,8 @@ RedtailsDelayAudioProcessor::RedtailsDelayAudioProcessor()
     midiMapper.bindCC(20, "pingPong");
     midiMapper.bindCC(21, "lowCut");
     midiMapper.bindCC(22, "highCut");
+    midiMapper.bindCC(23, "bpmSync");
+    midiMapper.bindCC(24, "syncDiv");
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout RedtailsDelayAudioProcessor::createParameterLayout() {
@@ -20,6 +47,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout RedtailsDelayAudioProcessor:
 
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         "timeMs", "Time", juce::NormalisableRange<float>(20.0f, 1200.0f, 1.0f, 0.45f), 350.0f));
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(
+        "syncDiv", "Sync Division", getSyncDivisionLabels(), 5)); // Default: 1/4
+    params.push_back(std::make_unique<juce::AudioParameterBool>(
+        "bpmSync", "BPM Sync", true)); // Default: ON
+
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         "feedback", "Feedback", juce::NormalisableRange<float>(0.0f, 0.92f, 0.001f), 0.45f));
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
@@ -37,6 +69,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout RedtailsDelayAudioProcessor:
     return { params.begin(), params.end() };
 }
 
+float RedtailsDelayAudioProcessor::computeActiveDelayMs(double hostBpm) const noexcept {
+    const bool synced = apvts.getRawParameterValue("bpmSync")->load() > 0.5f;
+    if (!synced)
+        return apvts.getRawParameterValue("timeMs")->load();
+
+    const double safeBpm = std::clamp(hostBpm, 20.0, 300.0);
+    const int divIndex = static_cast<int>(std::round(apvts.getRawParameterValue("syncDiv")->load()));
+    const double quarterMs = 60000.0 / safeBpm;
+    const float syncedMs = static_cast<float>(quarterMs * static_cast<double>(getSyncDivisionBeats(divIndex)));
+    // Keep safely within DelayEngine's 1.5 s delay line buffer
+    return std::clamp(syncedMs, 20.0f, 1450.0f);
+}
+
 bool RedtailsDelayAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
     const auto& out = layouts.getMainOutputChannelSet();
     if (out != juce::AudioChannelSet::stereo())
@@ -47,7 +92,7 @@ bool RedtailsDelayAudioProcessor::isBusesLayoutSupported(const BusesLayout& layo
 
 void RedtailsDelayAudioProcessor::prepareToPlay(double sampleRate, int) {
     SingleSuite::FX::DelayEngine::Parameters initParams;
-    initParams.timeMs    = apvts.getRawParameterValue("timeMs")->load();
+    initParams.timeMs    = computeActiveDelayMs(lastKnownBpm);
     initParams.feedback  = apvts.getRawParameterValue("feedback")->load();
     initParams.mix       = apvts.getRawParameterValue("mix")->load();
     initParams.pingPong  = apvts.getRawParameterValue("pingPong")->load() > 0.5f;
@@ -69,8 +114,17 @@ void RedtailsDelayAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     if (buffer.getNumChannels() < 2 || buffer.getNumSamples() == 0)
         return;
 
+    if (auto* ph = getPlayHead()) {
+        if (auto pos = ph->getPosition()) {
+            if (auto bpm = pos->getBpm()) {
+                if (*bpm > 1.0)
+                    lastKnownBpm = *bpm;
+            }
+        }
+    }
+
     SingleSuite::FX::DelayEngine::Parameters p;
-    p.timeMs      = apvts.getRawParameterValue("timeMs")->load();
+    p.timeMs      = computeActiveDelayMs(lastKnownBpm);
     p.feedback    = apvts.getRawParameterValue("feedback")->load();
     p.mix         = apvts.getRawParameterValue("mix")->load();
     p.pingPong    = apvts.getRawParameterValue("pingPong")->load() > 0.5f;

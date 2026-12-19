@@ -25,11 +25,13 @@ public:
     }
 
     inline void push(float x) noexcept {
+        if (buffer.empty()) return;
         buffer[static_cast<size_t>(writePos)] = x;
         writePos = (writePos + 1) & mask;
     }
 
     inline float read(float delaySamples) const noexcept {
+        if (buffer.empty()) return 0.0f;
         const float d = std::clamp(delaySamples, 2.0f, maxDelayF);
         float readPos = static_cast<float>(writePos) - d;
         if (readPos < 0.0f) readPos += bufSizeF;

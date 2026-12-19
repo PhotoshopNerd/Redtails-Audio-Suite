@@ -41,17 +41,17 @@ public:
 
     void initializeAndAttach(juce::AudioProcessorValueTreeState& apvts) {
         attachedState = &apvts;
-        lastMacroValue = apvts.getRawParameterValue(macroParamID)->load();
+        const float initMacro = apvts.getRawParameterValue(macroParamID)->load();
+        lastMacroValue.store(initMacro, std::memory_order_relaxed);
 
-        internalWrite.store(true, std::memory_order_relaxed);
+        ScopedInternalWrite guard;
         for (size_t i = 0; i < NumTargets; ++i) {
             overridden[i].store(false, std::memory_order_relaxed);
             if (auto* param = apvts.getParameter(specs[i].paramID)) {
-                const float val = computeTargetValue(i, lastMacroValue);
+                const float val = computeTargetValue(i, initMacro);
                 param->setValueNotifyingHost(param->convertTo0to1(val));
             }
         }
-        internalWrite.store(false, std::memory_order_relaxed);
 
         apvts.addParameterListener(macroParamID, this);
         for (size_t i = 0; i < NumTargets; ++i)
@@ -84,7 +84,7 @@ public:
             return;
 
         const float macroVal = attachedState->getRawParameterValue(macroParamID)->load();
-        internalWrite.store(true, std::memory_order_relaxed);
+        ScopedInternalWrite guard;
         for (size_t i = 0; i < NumTargets; ++i) {
             overridden[i].store(false, std::memory_order_relaxed);
             if (auto* param = attachedState->getParameter(specs[i].paramID)) {
@@ -92,7 +92,6 @@ public:
                 param->setValueNotifyingHost(param->convertTo0to1(val));
             }
         }
-        internalWrite.store(false, std::memory_order_relaxed);
     }
 
     void saveOverrideMask(juce::XmlElement& xml) const {
@@ -103,7 +102,7 @@ public:
     }
 
     void loadOverrideMask(const juce::XmlElement& xml, float restoredMacroVal) {
-        lastMacroValue = restoredMacroVal;
+        lastMacroValue.store(restoredMacroVal, std::memory_order_relaxed);
         const auto mask = xml.getStringAttribute("overrideMask", {});
         for (size_t i = 0; i < NumTargets; ++i) {
             const bool ov = (static_cast<int>(i) < mask.length() && mask[static_cast<int>(i)] == '1');
@@ -112,19 +111,36 @@ public:
     }
 
     void setInternalWrite(bool flag) noexcept {
-        internalWrite.store(flag, std::memory_order_relaxed);
+        auto& depth = threadInternalWriteDepth();
+        if (flag)
+            ++depth;
+        else if (depth > 0)
+            --depth;
     }
 
 private:
+    static int& threadInternalWriteDepth() noexcept {
+        thread_local int depth = 0;
+        return depth;
+    }
+
+    struct ScopedInternalWrite {
+        ScopedInternalWrite() noexcept { ++threadInternalWriteDepth(); }
+        ~ScopedInternalWrite() noexcept {
+            auto& d = threadInternalWriteDepth();
+            if (d > 0) --d;
+        }
+    };
+
     void parameterChanged(const juce::String& parameterID, float newValue) override {
         if (parameterID == macroParamID) {
-            const float prev = lastMacroValue;
-            lastMacroValue = newValue;
-            handleMacroSweep(prev, newValue);
+            const float prev = lastMacroValue.exchange(newValue, std::memory_order_relaxed);
+            if (threadInternalWriteDepth() == 0)
+                handleMacroSweep(prev, newValue);
             return;
         }
 
-        if (internalWrite.load(std::memory_order_relaxed))
+        if (threadInternalWriteDepth() > 0)
             return;
 
         for (size_t i = 0; i < NumTargets; ++i) {
@@ -139,7 +155,7 @@ private:
         if (attachedState == nullptr)
             return;
 
-        internalWrite.store(true, std::memory_order_relaxed);
+        ScopedInternalWrite guard;
 
         for (size_t i = 0; i < NumTargets; ++i) {
             auto* param = attachedState->getParameter(specs[i].paramID);
@@ -149,11 +165,11 @@ private:
             const float prevCurveVal = computeTargetValue(i, prevMacro);
             const float newCurveVal  = computeTargetValue(i, newMacro);
             const float normNew      = param->convertTo0to1(newCurveVal);
+            const float curActual    = attachedState->getRawParameterValue(specs[i].paramID)->load();
+            const float normCur      = param->convertTo0to1(curActual);
 
             if (overridden[i].load(std::memory_order_relaxed)) {
-                const float curActual = attachedState->getRawParameterValue(specs[i].paramID)->load();
-                const float normPrev  = param->convertTo0to1(prevCurveVal);
-                const float normCur   = param->convertTo0to1(curActual);
+                const float normPrev = param->convertTo0to1(prevCurveVal);
 
                 constexpr float kPickupTolerance = 0.020f;
                 const bool crossed = ((normPrev <= normCur && normNew >= normCur) ||
@@ -162,22 +178,20 @@ private:
 
                 if (crossed || withinTol) {
                     overridden[i].store(false, std::memory_order_relaxed);
-                    param->setValueNotifyingHost(normNew);
+                    if (std::abs(normNew - normCur) > 1.0e-6f)
+                        param->setValueNotifyingHost(normNew);
                 }
-            } else {
+            } else if (std::abs(normNew - normCur) > 1.0e-6f) {
                 param->setValueNotifyingHost(normNew);
             }
         }
-
-        internalWrite.store(false, std::memory_order_relaxed);
     }
 
     SpecArray specs;
     juce::String macroParamID;
     juce::AudioProcessorValueTreeState* attachedState = nullptr;
     std::array<std::atomic<bool>, NumTargets> overridden{};
-    std::atomic<bool> internalWrite{ false };
-    float lastMacroValue = 0.35f;
+    std::atomic<float> lastMacroValue{ 0.35f };
 };
 
 } // namespace SingleSuite

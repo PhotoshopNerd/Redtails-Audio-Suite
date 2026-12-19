@@ -19,20 +19,22 @@ private:
     static constexpr int kEndcheekWidth = 26;
 
     void updateDrawerVisibility();
+    void updateTimeControlVisibility();
 
     SingleSuite::SingleSuiteLookAndFeel lookAndFeel;
     SingleSuite::EchoTapVisualizer visualizer;
 
-    juce::Slider timeSlider, feedbackSlider, mixSlider;
+    juce::Slider timeSlider, syncDivSlider, feedbackSlider, mixSlider;
     juce::Label timeLabel, feedbackLabel, mixLabel;
     juce::TextButton editButton { "EDIT" };
 
+    juce::TextButton bpmSyncButton { "BPM SYNC" };
     juce::TextButton pingPongButton { "PING-PONG" };
     juce::Slider lowCutSlider, highCutSlider;
     juce::Label lowCutLabel, highCutLabel;
 
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> timeAtt, fbAtt, mixAtt, lowAtt, highAtt;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> ppAtt, drawerAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> timeAtt, syncDivAtt, fbAtt, mixAtt, lowAtt, highAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> syncAtt, ppAtt, drawerAtt;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RedtailsDelayAudioProcessorEditor)
 };

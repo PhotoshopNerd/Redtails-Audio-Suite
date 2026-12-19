@@ -29,25 +29,25 @@ public:
     inline void nextStereo(LFOWaveform shape, float stereoPhaseOffsetCycles, float& outL, float& outR) noexcept {
         const float pL = phase;
         float pR = phase + stereoPhaseOffsetCycles;
-        if (pR >= 1.0f) pR -= 1.0f;
+        pR -= std::floor(pR);
 
         outL = evaluate(shape, pL);
         outR = evaluate(shape, pR);
 
         phase += phaseInc;
-        if (phase >= 1.0f) phase -= 1.0f;
+        phase -= std::floor(phase);
     }
 
     // Returns bipolar [-1..1] sine at current phase + offset (in cycles) without advancing
     inline float sampleSineAtOffset(float phaseOffsetCycles) const noexcept {
         float p = phase + phaseOffsetCycles;
-        if (p >= 1.0f) p -= 1.0f;
+        p -= std::floor(p);
         return std::sin(p * juce::MathConstants<float>::twoPi);
     }
 
     inline void advance() noexcept {
         phase += phaseInc;
-        if (phase >= 1.0f) phase -= 1.0f;
+        phase -= std::floor(phase);
     }
 
 private:

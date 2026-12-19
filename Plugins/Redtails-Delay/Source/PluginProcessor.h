@@ -1,12 +1,17 @@
 #pragma once
 #include <JuceHeader.h>
 #include <atomic>
+#include <array>
 #include "DSP/MidiCCMapper.h"
 #include "DSP/FX/DelayEngine.h"
 #include "UI/SingleSuiteVisualizers.h"
 
 class RedtailsDelayAudioProcessor : public juce::AudioProcessor {
 public:
+    static constexpr int kNumSyncDivisions = 11;
+    static const juce::StringArray& getSyncDivisionLabels();
+    static float getSyncDivisionBeats(int index) noexcept;
+
     RedtailsDelayAudioProcessor();
     ~RedtailsDelayAudioProcessor() override = default;
 
@@ -43,12 +48,15 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    float computeActiveDelayMs(double hostBpm) const noexcept;
 
     SingleSuite::MidiCCMapper midiMapper;
     SingleSuite::FX::DelayEngine delayEngine;
     SingleSuite::VisualizerFIFO audioFIFO;
 
-    std::atomic<float> vizDelayMs  { 350.0f };
+    double lastKnownBpm = 120.0;
+
+    std::atomic<float> vizDelayMs  { 500.0f };
     std::atomic<float> vizFeedback { 0.45f };
     std::atomic<bool>  vizPingPong { false };
 
