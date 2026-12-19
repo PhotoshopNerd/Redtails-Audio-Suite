@@ -1,0 +1,160 @@
+name: Build macOS VST3
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Plugin target to build (ALL or a single plugin target)'
+        required: false
+        default: 'ALL'
+        type: choice
+        options:
+          - ALL
+          - RedtailsTremolo
+          - RedtailsVibrato
+          - RedtailsChorus
+          - RedtailsFlanger
+          - RedtailsPhaser
+          - RedtailsDelay
+          - RedtailsEcho
+          - RedtailsGate
+          - RedtailsExpander
+          - RedtailsCompressor
+          - RedtailsTransient
+          - RedtailsLimiter
+          - RedtailsReverb
+          - RedtailsSynth
+          - RedtailsSaturator
+          - RedtailsFilter
+          - RedtailsDeEsser
+          - RedtailsRotary
+      universal:
+        description: 'Build Universal binary (arm64 + x86_64). Unchecked builds fast arm64-only.'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Plan Build Matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+      archs: ${{ steps.set-matrix.outputs.archs }}
+      arch_label: ${{ steps.set-matrix.outputs.arch_label }}
+      use_ccache: ${{ steps.set-matrix.outputs.use_ccache }}
+    steps:
+      - name: Compute build batches & architecture
+        id: set-matrix
+        shell: bash
+        run: |
+          TARGET="${{ github.event.inputs.target }}"
+          UNIVERSAL="${{ github.event.inputs.universal }}"
+
+          if [ "$UNIVERSAL" = "true" ] || [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            echo "archs=arm64;x86_64" >> "$GITHUB_OUTPUT"
+            echo "arch_label=universal" >> "$GITHUB_OUTPUT"
+            # ccache cannot cache multi-arch Clang invocations (-arch arm64 -arch x86_64)
+            echo "use_ccache=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "archs=arm64" >> "$GITHUB_OUTPUT"
+            echo "arch_label=arm64" >> "$GITHUB_OUTPUT"
+            echo "use_ccache=true" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ -z "$TARGET" ] || [ "$TARGET" = "ALL" ]; then
+            MATRIX='{"include":[
+              {"batch":"batch-1","targets":"RedtailsTremolo_VST3 RedtailsVibrato_VST3 RedtailsChorus_VST3 RedtailsFlanger_VST3 RedtailsPhaser_VST3"},
+              {"batch":"batch-2","targets":"RedtailsDelay_VST3 RedtailsEcho_VST3 RedtailsGate_VST3 RedtailsExpander_VST3 RedtailsCompressor_VST3"},
+              {"batch":"batch-3","targets":"RedtailsTransient_VST3 RedtailsLimiter_VST3 RedtailsReverb_VST3 RedtailsSynth_VST3"},
+              {"batch":"batch-4","targets":"RedtailsSaturator_VST3 RedtailsFilter_VST3 RedtailsDeEsser_VST3 RedtailsRotary_VST3"}
+            ]}'
+          else
+            MATRIX="{\"include\":[{\"batch\":\"${TARGET}\",\"targets\":\"${TARGET}_VST3\"}]}"
+          fi
+
+          echo "matrix=$(echo "$MATRIX" | tr -d '\n' | tr -s ' ')" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build VST3 (${{ needs.plan.outputs.arch_label }} - ${{ matrix.batch }})
+    needs: plan
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: brew install ninja
+
+      - name: Setup ccache
+        if: needs.plan.outputs.use_ccache == 'true'
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: macos-vst3-${{ needs.plan.outputs.arch_label }}-${{ matrix.batch }}
+          max-size: 1G
+
+      - name: Configure CMake (Ninja)
+        run: |
+          CCACHE_ARGS=""
+          if [ "${{ needs.plan.outputs.use_ccache }}" = "true" ]; then
+            CCACHE_ARGS="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          fi
+
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="${{ needs.plan.outputs.archs }}" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            $CCACHE_ARGS
+
+      - name: Build VST3 Targets (${{ matrix.batch }})
+        run: |
+          JOBS=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
+          cmake --build build --config Release --parallel "$JOBS" --target ${{ matrix.targets }}
+
+      - name: Collect Batch VST3 Bundles
+        run: |
+          mkdir -p dist/batch
+          find build/Plugins -type d -path "*/VST3/*.vst3" -prune -exec cp -R {} dist/batch/ \;
+          ls -la dist/batch
+
+      - name: Upload Batch Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vst3-batch-${{ matrix.batch }}
+          path: dist/batch
+          retention-days: 1
+          if-no-files-found: error
+
+  package:
+    name: Package macOS VST3 Artifact
+    needs: [ plan, build ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download & Merge Batch Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: vst3-batch-*
+          merge-multiple: true
+          path: dist/macOS-VST3
+
+      - name: Verify Combined Bundles
+        run: ls -la dist/macOS-VST3
+
+      - name: Upload macOS VST3 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Redtails-Audio-Suite-macOS-VST3-${{ needs.plan.outputs.arch_label }}
+          path: dist/macOS-VST3
+          if-no-files-found: error
