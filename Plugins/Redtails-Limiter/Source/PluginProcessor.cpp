@@ -77,24 +77,27 @@ bool RedtailsLimiterAudioProcessor::isBusesLayoutSupported(const BusesLayout& la
 }
 
 void RedtailsLimiterAudioProcessor::prepareToPlay(double sampleRate, int) {
-    currentSampleRate = sampleRate;
+    currentSampleRate = std::max(8000.0, sampleRate);
     oversamplerL.reset();
     oversamplerR.reset();
-    autoRelease.prepare(sampleRate);
+    autoRelease.prepare(currentSampleRate);
 
-    const int maxLookaheadSamp = static_cast<int>(std::ceil(sampleRate * 0.006)) + 32;
-    lookahead.prepare(maxLookaheadSamp);
+    // Fixed 5.0 ms lookahead latency reported once (never jumps during playback)
+    fixedLookaheadSamp = std::max(1, static_cast<int>(std::round(currentSampleRate * 0.005)));
+    lookahead.prepare(fixedLookaheadSamp + 64);
+    lookahead.setDelaySamples(fixedLookaheadSamp);
+    setLatencySamples(fixedLookaheadSamp);
 
-    const float initLaMs = apvts.getRawParameterValue("lookahead")->load();
-    const int initLaSamp = static_cast<int>(std::round(initLaMs * 0.001f * static_cast<float>(sampleRate)));
-    lookahead.setDelaySamples(initLaSamp);
-    setLatencySamples(initLaSamp);
+    peakHoldL.prepare(fixedLookaheadSamp + 16);
+    peakHoldR.prepare(fixedLookaheadSamp + 16);
+    attackFirL.prepare(fixedLookaheadSamp + 16);
+    attackFirR.prepare(fixedLookaheadSamp + 16);
 
-    smoothDrive.reset(sampleRate, 0.020);
+    smoothDrive.reset(currentSampleRate, 0.020);
     smoothDrive.setCurrentAndTargetValue(SingleSuite::dbToGain(apvts.getRawParameterValue("drive")->load()));
 
-    grEnvL = 1.0f;
-    grEnvR = 1.0f;
+    fastRelDbL = slowRelDbL = 0.0f;
+    fastRelDbR = slowRelDbR = 0.0f;
 }
 
 void RedtailsLimiterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
@@ -119,17 +122,15 @@ void RedtailsLimiterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffe
     const float clipBlend   = apvts.getRawParameterValue("clipper")->load();
     const float stereoLink  = apvts.getRawParameterValue("stereoLink")->load();
 
-    const int targetLaSamp = static_cast<int>(std::round(lookaheadMs * 0.001f * static_cast<float>(currentSampleRate)));
-    if (targetLaSamp != lookahead.getDelaySamples()) {
-        lookahead.setDelaySamples(targetLaSamp);
-        setLatencySamples(targetLaSamp);
-    }
-
     smoothDrive.setTargetValue(SingleSuite::dbToGain(driveDb));
 
     const float ceilLin = SingleSuite::dbToGain(ceilingDb);
     const float srF     = static_cast<float>(currentSampleRate);
-    const float atkCoeff = std::exp(-1.0f / (std::max(0.00002f, attackMs * 0.001f) * srF));
+
+    // Lookahead & Attack shape the sliding peak-hold and FIR attack ramp inside the fixed delay
+    const int laSamp  = std::clamp(static_cast<int>(std::round(lookaheadMs * 0.001f * srF)), 1, fixedLookaheadSamp);
+    const int atkSamp = std::clamp(static_cast<int>(std::round(attackMs * 0.001f * srF)), 1, laSamp);
+    const int holdSamp = laSamp;
 
     float* chL = buffer.getWritePointer(0);
     float* chR = buffer.getWritePointer(1);
@@ -142,12 +143,12 @@ void RedtailsLimiterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffe
         const float rawR = (numIn > 1) ? chR[i] : rawL;
 
         const float drv = smoothDrive.getNextValue();
-        float drivenL = rawL * drv;
-        float drivenR = rawR * drv;
+        const float drivenL = rawL * drv;
+        const float drivenR = rawR * drv;
 
-        // 4x Oversampled Stage:
-        // 1) Alias-free soft-knee micro-clipper (shaves ultra-fast spikes above 75% ceiling)
-        // 2) Inter-sample True-Peak (ISP) measurement
+        // 1) 4x Oversampled Stage:
+        //    - Alias-free soft-knee micro-clipper
+        //    - True-Peak (ISP) measurement
         float osL[4], osR[4];
         oversamplerL.upsample4x(drivenL, osL);
         oversamplerR.upsample4x(drivenR, osR);
@@ -176,31 +177,50 @@ void RedtailsLimiterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffe
         const float clippedL = oversamplerL.downsample4x(osL);
         const float clippedR = oversamplerR.downsample4x(osR);
 
-        // Stereo-linked vs unlinked True-Peak detector
+        // 2) Stereo-linked vs unlinked True-Peak detector (in positive attenuation dB)
         const float maxTp = std::max(truePeakL, truePeakR);
         const float detL = truePeakL + stereoLink * (maxTp - truePeakL);
         const float detR = truePeakR + stereoLink * (maxTp - truePeakR);
 
-        const float reqGainL = (detL > ceilLin) ? (ceilLin / detL) : 1.0f;
-        const float reqGainR = (detR > ceilLin) ? (ceilLin / detR) : 1.0f;
+        const float reqAttenDbL = (detL > ceilLin) ? SingleSuite::gainToDb(detL / ceilLin) : 0.0f;
+        const float reqAttenDbR = (detR > ceilLin) ? SingleSuite::gainToDb(detR / ceilLin) : 0.0f;
 
-        const float effRelMs = autoRelease.computeEffectiveReleaseMs(maxTp, releaseMs, autoBlend);
-        const float relCoeff = std::exp(-1.0f / (std::max(0.002f, effRelMs * 0.001f) * srF));
+        // 3) Sliding-window Peak Hold over the lookahead window (prevents premature release & hard clipping)
+        const float heldDbL = peakHoldL.process(reqAttenDbL, holdSamp);
+        const float heldDbR = peakHoldR.process(reqAttenDbR, holdSamp);
 
-        grEnvL = (reqGainL < grEnvL) ? (reqGainL + atkCoeff * (grEnvL - reqGainL))
-                                     : (reqGainL + relCoeff * (grEnvL - reqGainL));
-        grEnvR = (reqGainR < grEnvR) ? (reqGainR + atkCoeff * (grEnvR - reqGainR))
-                                     : (reqGainR + relCoeff * (grEnvR - reqGainR));
+        // 4) Dual-Stage Log-Domain Program-Dependent Release
+        const float effRelMs  = autoRelease.computeEffectiveReleaseMs(maxTp, releaseMs, autoBlend);
+        const float fastRelMs = std::max(8.0f, effRelMs * 0.25f);
+        const float slowRelMs = std::max(25.0f, effRelMs * 1.35f);
 
-        // Lookahead audio aligns with detector envelope, followed by 100% wet brickwall ceiling clamp
+        const float fastCoeff = std::exp(-1.0f / (fastRelMs * 0.001f * srF));
+        const float slowCoeff = std::exp(-1.0f / (slowRelMs * 0.001f * srF));
+
+        fastRelDbL = (heldDbL >= fastRelDbL) ? heldDbL : (heldDbL + fastCoeff * (fastRelDbL - heldDbL));
+        slowRelDbL = (heldDbL >= slowRelDbL) ? heldDbL : (heldDbL + slowCoeff * (slowRelDbL - heldDbL));
+        fastRelDbR = (heldDbR >= fastRelDbR) ? heldDbR : (heldDbR + fastCoeff * (fastRelDbR - heldDbR));
+        slowRelDbR = (heldDbR >= slowRelDbR) ? heldDbR : (heldDbR + slowCoeff * (slowRelDbR - heldDbR));
+
+        const float relDbL = std::max(fastRelDbL, slowRelDbL * 0.70f);
+        const float relDbR = std::max(fastRelDbR, slowRelDbR * 0.70f);
+
+        // 5) FIR Attack Ramp Smoother (click-free gain transition aligned with lookahead delay)
+        const float smoothAttenDbL = attackFirL.process(relDbL, atkSamp);
+        const float smoothAttenDbR = attackFirR.process(relDbR, atkSamp);
+
+        const float gainL = SingleSuite::dbToGain(-smoothAttenDbL);
+        const float gainR = SingleSuite::dbToGain(-smoothAttenDbR);
+
+        // 6) Fixed-latency lookahead audio + 100% wet brickwall safety ceiling
         float delL = 0.0f, delR = 0.0f;
         lookahead.process(clippedL, clippedR, delL, delR);
 
-        chL[i] = std::clamp(delL * grEnvL, -ceilLin, ceilLin);
-        chR[i] = std::clamp(delR * grEnvR, -ceilLin, ceilLin);
+        chL[i] = std::clamp(delL * gainL, -ceilLin, ceilLin);
+        chR[i] = std::clamp(delR * gainR, -ceilLin, ceilLin);
 
         blockEnvPeak = std::max(blockEnvPeak, std::max(std::abs(chL[i]), std::abs(chR[i])));
-        const float instGrDb = SingleSuite::gainToDb(std::min(grEnvL, grEnvR));
+        const float instGrDb = -std::max(smoothAttenDbL, smoothAttenDbR);
         if (instGrDb < maxGrDb)
             maxGrDb = instGrDb;
     }

@@ -263,8 +263,8 @@ private:
 class PolyphaseHalfband2x {
 public:
     void reset() noexcept {
-        a0_z1 = a0_z2 = a1_z1 = a1_z2 = 0.0f;
-        b0_z1 = b0_z2 = b1_z1 = b1_z2 = 0.0f;
+        a0_x1 = a0_y1 = a1_x1 = a1_y1 = 0.0f;
+        b0_x1 = b0_y1 = b1_x1 = b1_y1 = 0.0f;
     }
 
     inline void upsample(float x, float& outEven, float& outOdd) noexcept {
@@ -277,27 +277,28 @@ public:
     }
 
 private:
-    static inline float allpass2(float x, float c, float& z1, float& z2) noexcept {
-        const float y = c * (x - z2) + z1;
-        z1 = z2;
-        z2 = y;
+    // Stable 1st-order allpass section: H(z) = (c + z^-1) / (1 + c * z^-1)
+    static inline float allpass1(float x, float c, float& x1, float& y1) noexcept {
+        const float y = c * (x - y1) + x1;
+        x1 = x;
+        y1 = y;
         return y;
     }
 
     inline float processBranchA(float x) noexcept {
         constexpr float c0 = 0.0798664262f;
         constexpr float c1 = 0.5453536511f;
-        return allpass2(allpass2(x, c0, a0_z1, a0_z2), c1, a1_z1, a1_z2);
+        return allpass1(allpass1(x, c0, a0_x1, a0_y1), c1, a1_x1, a1_y1);
     }
 
     inline float processBranchB(float x) noexcept {
         constexpr float c0 = 0.2838293449f;
         constexpr float c1 = 0.8344118915f;
-        return allpass2(allpass2(x, c0, b0_z1, b0_z2), c1, b1_z1, b1_z2);
+        return allpass1(allpass1(x, c0, b0_x1, b0_y1), c1, b1_x1, b1_y1);
     }
 
-    float a0_z1 = 0.0f, a0_z2 = 0.0f, a1_z1 = 0.0f, a1_z2 = 0.0f;
-    float b0_z1 = 0.0f, b0_z2 = 0.0f, b1_z1 = 0.0f, b1_z2 = 0.0f;
+    float a0_x1 = 0.0f, a0_y1 = 0.0f, a1_x1 = 0.0f, a1_y1 = 0.0f;
+    float b0_x1 = 0.0f, b0_y1 = 0.0f, b1_x1 = 0.0f, b1_y1 = 0.0f;
 };
 
 // 4x True-Peak Oversampler for inter-sample peak detection & alias-free clipping
@@ -305,29 +306,27 @@ class TruePeakOversampler4x {
 public:
     void reset() noexcept {
         up1.reset();
-        up2a.reset();
-        up2b.reset();
-        dn1a.reset();
-        dn1b.reset();
+        up2.reset();
+        dn1.reset();
         dn2.reset();
     }
 
     inline void upsample4x(float x, float out4[4]) noexcept {
         float e = 0.0f, o = 0.0f;
         up1.upsample(x, e, o);
-        up2a.upsample(e, out4[0], out4[1]);
-        up2b.upsample(o, out4[2], out4[3]);
+        up2.upsample(e, out4[0], out4[1]);
+        up2.upsample(o, out4[2], out4[3]);
     }
 
     inline float downsample4x(const float in4[4]) noexcept {
-        const float e = dn1a.downsample(in4[0], in4[1]);
-        const float o = dn1b.downsample(in4[2], in4[3]);
+        const float e = dn1.downsample(in4[0], in4[1]);
+        const float o = dn1.downsample(in4[2], in4[3]);
         return dn2.downsample(e, o);
     }
 
 private:
-    PolyphaseHalfband2x up1, up2a, up2b;
-    PolyphaseHalfband2x dn1a, dn1b, dn2;
+    PolyphaseHalfband2x up1, up2;
+    PolyphaseHalfband2x dn1, dn2;
 };
 
 } // namespace SingleSuite
