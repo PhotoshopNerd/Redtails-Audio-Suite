@@ -1,25 +1,19 @@
 #pragma once
-
-#include <juce_audio_processors/juce_audio_processors.h>
-#include <juce_dsp/juce_dsp.h>
-
+#include <JuceHeader.h>
+#include "DSP/MidiCCMapper.h"
+#include "DSP/MacroController.h"
 #include "DSP/DynamicsCore.h"
 #include "DSP/OnePoleFilter.h"
-#include "DSP/MacroController.h"
-#include "DSP/MidiCCMapper.h"
-#include "UI/DynamicsScopeVisualizer.h"
+#include "UI/SingleSuiteVisualizers.h"
 
 #include <array>
-#include <atomic>
-#include <vector>
 
-class RedtailsSaturatorProcessor : public juce::AudioProcessor,
-                                   public juce::AudioProcessorValueTreeState::Listener
+class RedtailsSaturatorAudioProcessor : public juce::AudioProcessor
 {
 public:
-    static constexpr int kNumMacroTargets = 8;
+    static constexpr size_t kNumMacroTargets = 8;
 
-    enum TargetIndex
+    enum TargetIndex : size_t
     {
         kDriveDb = 0,
         kEvenBias,
@@ -31,8 +25,8 @@ public:
         kAutoGain
     };
 
-    RedtailsSaturatorProcessor();
-    ~RedtailsSaturatorProcessor() override;
+    RedtailsSaturatorAudioProcessor();
+    ~RedtailsSaturatorAudioProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -52,54 +46,38 @@ public:
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram(int) override {}
-    const juce::String getProgramName(int) override { return {}; }
+    const juce::String getProgramName(int) override { return "Default"; }
     void changeProgramName(int, const juce::String&) override {}
 
     void getStateInformation(juce::MemoryBlock& destData) override;
     void setStateInformation(const void* data, int sizeInBytes) override;
 
-    void parameterChanged(const juce::String& parameterID, float newValue) override;
-
-    juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
-    redtails::ui::DynamicsScopeVisualizer& getVisualizer() noexcept { return visualizer; }
-
-    bool isTargetOverridden(int index) const noexcept;
-    void resetAllMacroOverrides();
-    float getMacroComputedValue(int index) const noexcept;
-
-    static const std::array<juce::String, kNumMacroTargets>& getTargetParamIDs();
-    static const std::array<juce::String, kNumMacroTargets>& getTargetLabels();
-
-private:
-    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
-    void configureMacroCurves();
-    void applyMacroToTargets(float macroNormalized);
-    float processWaveshaper4x(int channel, float sample, float driveLin,
-                              float evenBias, float oddClip) noexcept;
+    SingleSuite::VisualizerFIFO& getEnvFIFO() noexcept { return envFIFO; }
+    SingleSuite::VisualizerFIFO& getGrFIFO()  noexcept { return grFIFO; }
+    SingleSuite::MacroController<kNumMacroTargets>& getMacroController() noexcept { return macroController; }
 
     juce::AudioProcessorValueTreeState apvts;
 
-    // Shared DSP primitives
-    std::array<redtails::dsp::TruePeakOversampler4x, 2> oversamplers;
-    std::array<redtails::dsp::ClassASaturator, 2> tubeSaturators;
+private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    static SingleSuite::MacroController<kNumMacroTargets>::SpecArray createMacroSpecs();
 
-    // Pre-tilt, head-bump, DC blocker, and post-damping filters
-    std::array<redtails::dsp::OnePoleLP, 2> preTiltSplitLP;
-    std::array<redtails::dsp::OnePoleHP, 2> preTiltSplitHP;
-    std::array<redtails::dsp::OnePoleLP, 2> lowBumpLP;
-    std::array<redtails::dsp::OnePoleHP, 2> lowBumpHP;
-    std::array<redtails::dsp::OnePoleHP, 2> oversampledDcBlocker;
-    std::array<redtails::dsp::OnePoleLP, 2> postHighDampLP;
+    float processWaveshaper4x(size_t ch, float sample, float driveLin,
+                              float evenBias, float oddClip) noexcept;
 
-    // Dry delay line to match 4x oversampler latency for phase-accurate parallel mix
-    std::array<std::vector<float>, 2> dryDelayBuffer;
-    std::array<int, 2> dryDelayWritePos { 0, 0 };
-    int oversamplerLatencySamples = 0;
+    SingleSuite::MidiCCMapper midiMapper;
+    SingleSuite::MacroController<kNumMacroTargets> macroController;
 
-    // Macro controller & MIDI CC mapper
-    redtails::dsp::MacroController<kNumMacroTargets> macroController;
-    redtails::dsp::MidiCCMapper midiCCMapper;
-    std::atomic<bool> isApplyingMacro { false };
+    // 4x polyphase IIR oversamplers (L/R)
+    std::array<SingleSuite::TruePeakOversampler4x, 2> oversamplers;
+
+    // Pre-tilt, head-bump, 4x DC blocker, and post high-damp filters
+    std::array<SingleSuite::OnePoleLP, 2> preTiltLP;
+    std::array<SingleSuite::OnePoleHP, 2> preTiltHP;
+    std::array<SingleSuite::OnePoleLP, 2> lowBumpLP;
+    std::array<SingleSuite::OnePoleHP, 2> lowBumpHP;
+    std::array<SingleSuite::OnePoleHP, 2> dcBlocker4x;
+    std::array<SingleSuite::OnePoleLP, 2> postHighDampLP;
 
     // Smoothed parameter values
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothDriveDb;
@@ -113,13 +91,13 @@ private:
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothMix;
 
     // Cached atomic parameter pointers
-    std::atomic<float>* macroDriveParam = nullptr;
-    std::atomic<float>* mixParam        = nullptr;
+    std::atomic<float>* mixParam = nullptr;
     std::array<std::atomic<float>*, kNumMacroTargets> targetParams {};
 
-    // Visualizer bridge (bipolar delta dB mode)
-    redtails::ui::DynamicsScopeVisualizer visualizer;
-    double currentSampleRate = 44100.0;
+    SingleSuite::VisualizerFIFO envFIFO;
+    SingleSuite::VisualizerFIFO grFIFO;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RedtailsSaturatorProcessor)
+    double currentSampleRate = 48000.0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RedtailsSaturatorAudioProcessor)
 };
