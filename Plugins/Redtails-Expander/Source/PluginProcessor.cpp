@@ -25,7 +25,6 @@ RedtailsExpanderAudioProcessor::RedtailsExpanderAudioProcessor()
     macroController.initializeAndAttach(apvts);
 
     midiMapper.bindCC(1,  "macro");
-    midiMapper.bindCC(91, "mix");
     midiMapper.bindCC(20, "thresh");
     midiMapper.bindCC(21, "ratio");
     midiMapper.bindCC(22, "knee");
@@ -46,9 +45,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout RedtailsExpanderAudioProcess
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         "macro", "Natural Silence -> Punchy Groove",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.35f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "mix", "Dry / Wet Mix",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 1.0f));
     params.push_back(std::make_unique<juce::AudioParameterBool>(
         "drawerOpen", "Edit Drawer", false));
 
@@ -92,8 +88,6 @@ void RedtailsExpanderAudioProcessor::prepareToPlay(double sampleRate, int) {
     gainDbSmoother.prepare(sampleRate);
     gainDbSmoother.reset(0.0f);
 
-    smoothMix.reset(sampleRate, 0.015);
-    smoothMix.setCurrentAndTargetValue(apvts.getRawParameterValue("mix")->load());
 }
 
 void RedtailsExpanderAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
@@ -121,7 +115,6 @@ void RedtailsExpanderAudioProcessor::processBlock(juce::AudioBuffer<float>& buff
     scHpfL.setHighPass(currentSampleRate, scHpfHz);
     scHpfR.setHighPass(currentSampleRate, scHpfHz);
     gainDbSmoother.setTimesMs(attackMs, releaseMs);
-    smoothMix.setTargetValue(apvts.getRawParameterValue("mix")->load());
 
     float* chL = buffer.getWritePointer(0);
     float* chR = buffer.getWritePointer(1);
@@ -149,12 +142,8 @@ void RedtailsExpanderAudioProcessor::processBlock(juce::AudioBuffer<float>& buff
         const float smoothedDb = gainDbSmoother.process(targetGainDb);
         const float linGain = SingleSuite::dbToGain(smoothedDb);
 
-        const float wetL = dryL * linGain;
-        const float wetR = dryR * linGain;
-        const float mix  = smoothMix.getNextValue();
-
-        chL[i] = dryL + mix * (wetL - dryL);
-        chR[i] = dryR + mix * (wetR - dryR);
+        chL[i] = dryL * linGain;
+        chR[i] = dryR * linGain;
 
         blockEnvPeak = std::max(blockEnvPeak, std::max(std::abs(chL[i]), std::abs(chR[i])));
         if (std::abs(smoothedDb) > std::abs(extremeDeltaDb))

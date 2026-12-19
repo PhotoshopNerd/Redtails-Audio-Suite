@@ -56,7 +56,6 @@ private:
     SingleSuite::VisualizerFIFO envFIFO;
     SingleSuite::VisualizerFIFO grFIFO;
 
-    juce::SmoothedValue<float> smoothMix;
     double currentSampleRate = 48000.0;
     bool gateOpen = false;
     int holdCounter = 0;

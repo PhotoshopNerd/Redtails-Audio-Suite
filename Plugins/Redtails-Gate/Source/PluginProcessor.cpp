@@ -25,7 +25,6 @@ RedtailsGateAudioProcessor::RedtailsGateAudioProcessor()
     macroController.initializeAndAttach(apvts);
 
     midiMapper.bindCC(1,  "macro");
-    midiMapper.bindCC(91, "mix");
     midiMapper.bindCC(20, "thresh");
     midiMapper.bindCC(21, "hysteresis");
     midiMapper.bindCC(22, "range");
@@ -46,9 +45,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout RedtailsGateAudioProcessor::
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         "macro", "Gentle Cleanup -> Tight Staccato",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.35f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "mix", "Dry / Wet Mix",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 1.0f));
     params.push_back(std::make_unique<juce::AudioParameterBool>(
         "drawerOpen", "Edit Drawer", false));
 
@@ -93,9 +89,6 @@ void RedtailsGateAudioProcessor::prepareToPlay(double sampleRate, int) {
     gainDbSmoother.prepare(sampleRate);
     gainDbSmoother.reset(0.0f);
 
-    smoothMix.reset(sampleRate, 0.015);
-    smoothMix.setCurrentAndTargetValue(apvts.getRawParameterValue("mix")->load());
-
     gateOpen = false;
     holdCounter = 0;
 }
@@ -130,7 +123,6 @@ void RedtailsGateAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
     // Note: in dB domain, opening gate goes from negative rangeDb UP toward 0 dB (attack),
     // and closing gate goes from 0 dB DOWN toward rangeDb (release).
     gainDbSmoother.setTimesMs(attackMs, releaseMs);
-    smoothMix.setTargetValue(apvts.getRawParameterValue("mix")->load());
 
     const int holdSamples = static_cast<int>(holdMs * 0.001f * static_cast<float>(currentSampleRate));
     const float closeThreshDb = threshDb - hysteresisDb;
@@ -172,12 +164,8 @@ void RedtailsGateAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, 
         float delL = 0.0f, delR = 0.0f;
         lookahead.process(rawL, rawR, delL, delR);
 
-        const float wetL = delL * linGain;
-        const float wetR = delR * linGain;
-        const float mix  = smoothMix.getNextValue();
-
-        chL[i] = delL + mix * (wetL - delL);
-        chR[i] = delR + mix * (wetR - delR);
+        chL[i] = delL * linGain;
+        chR[i] = delR * linGain;
 
         blockEnvPeak = std::max(blockEnvPeak, std::max(std::abs(chL[i]), std::abs(chR[i])));
         if (currentGainDb < maxGrDb)

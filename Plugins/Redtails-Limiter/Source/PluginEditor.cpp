@@ -21,6 +21,7 @@ RedtailsLimiterAudioProcessorEditor::RedtailsLimiterAudioProcessorEditor(Redtail
                         "LIMITER INTENSITY",
                         "TRANSPARENT MASTER",
                         "LOUD & DENSE",
+                        false,
                         false)
 {
 }

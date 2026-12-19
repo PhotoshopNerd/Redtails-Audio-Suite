@@ -16,11 +16,13 @@ public:
                       const juce::String& macroTitle,
                       const juce::String& leftEndpoint,
                       const juce::String& rightEndpoint,
-                      bool bipolarVisualizer = false)
+                      bool bipolarVisualizer = false,
+                      bool showMixKnob = true)
         : AudioProcessorEditor(&p),
           processor(p),
           lookAndFeel(theme),
-          visualizer(p.getEnvFIFO(), p.getGrFIFO(), theme.accentColor, bipolarVisualizer)
+          visualizer(p.getEnvFIFO(), p.getGrFIFO(), theme.accentColor, bipolarVisualizer),
+          hasMixKnob(showMixKnob && (p.apvts.getParameter("mix") != nullptr))
     {
         setLookAndFeel(&lookAndFeel);
         addAndMakeVisible(visualizer);
@@ -53,21 +55,23 @@ public:
         rightEndpointLabel.setColour(juce::Label::textColourId, theme.accentColor.brighter(0.25f));
         addAndMakeVisible(rightEndpointLabel);
 
-        // Wet / Dry Mix Knob
-        mixSlider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-        mixSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 68, 19);
-        mixSlider.textFromValueFunction = [](double v) {
-            return juce::String(juce::roundToInt(v * 100.0)) + "%";
-        };
-        mixSlider.valueFromTextFunction = [](const juce::String& t) {
-            return juce::jlimit(0.0, 1.0, t.trimCharactersAtEnd("% ").getDoubleValue() / 100.0);
-        };
-        addAndMakeVisible(mixSlider);
+        // Optional Wet / Dry Mix Knob
+        if (hasMixKnob) {
+            mixSlider.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            mixSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 68, 19);
+            mixSlider.textFromValueFunction = [](double v) {
+                return juce::String(juce::roundToInt(v * 100.0)) + "%";
+            };
+            mixSlider.valueFromTextFunction = [](const juce::String& t) {
+                return juce::jlimit(0.0, 1.0, t.trimCharactersAtEnd("% ").getDoubleValue() / 100.0);
+            };
+            addAndMakeVisible(mixSlider);
 
-        mixLabel.setText("DRY / WET", juce::dontSendNotification);
-        mixLabel.setJustificationType(juce::Justification::centred);
-        mixLabel.setFont(juce::FontOptions(11.5f, juce::Font::bold));
-        addAndMakeVisible(mixLabel);
+            mixLabel.setText("DRY / WET", juce::dontSendNotification);
+            mixLabel.setJustificationType(juce::Justification::centred);
+            mixLabel.setFont(juce::FontOptions(11.5f, juce::Font::bold));
+            addAndMakeVisible(mixLabel);
+        }
 
         // Edit Drawer Toggle + Sync Button
         editButton.setClickingTogglesState(true);
@@ -107,7 +111,8 @@ public:
         }
 
         macroAttachment  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(processor.apvts, "macro", macroSlider);
-        mixAttachment    = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(processor.apvts, "mix", mixSlider);
+        if (hasMixKnob)
+            mixAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(processor.apvts, "mix", mixSlider);
         drawerAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(processor.apvts, "drawerOpen", editButton);
 
         updateDrawerVisibility();
@@ -140,12 +145,15 @@ public:
         g.setFont(juce::FontOptions(10.0f, juce::Font::bold));
         g.drawText(theme.pluginSubtitle, headerArea, juce::Justification::centredLeft);
 
-        // Subtle panel separator between Macro Hero and Mix knob
         const float innerLeft  = static_cast<float>(kEndcheekWidth + 14);
         const float innerRight = bounds.getWidth() - static_cast<float>(kEndcheekWidth + 14);
-        const float splitX     = innerLeft + (innerRight - innerLeft) * 0.63f;
-        g.setColour(juce::Colour(0xff262b36));
-        g.drawVerticalLine(static_cast<int>(splitX), 152.0f, static_cast<float>(kCollapsedHeight - 16));
+
+        // Subtle panel separator between Macro Hero and Mix knob
+        if (hasMixKnob) {
+            const float splitX = innerLeft + (innerRight - innerLeft) * 0.63f;
+            g.setColour(juce::Colour(0xff262b36));
+            g.drawVerticalLine(static_cast<int>(splitX), 152.0f, static_cast<float>(kCollapsedHeight - 16));
+        }
 
         if (editButton.getToggleState()) {
             g.setColour(juce::Colour(0xff2c313d));
@@ -163,21 +171,30 @@ public:
         visualizer.setBounds(inner.removeFromTop(84));
         inner.removeFromTop(12);
 
-        // Primary 2-knob section (Macro Hero + Dry/Wet Mix)
+        // Primary knob section (Macro Hero + optional Dry/Wet Mix)
         auto mainRow = inner.removeFromTop(162);
-        auto macroCol = mainRow.removeFromLeft(static_cast<int>(mainRow.getWidth() * 0.63f));
-        mainRow.removeFromLeft(8);
-        auto mixCol = mainRow;
+        if (hasMixKnob) {
+            auto macroCol = mainRow.removeFromLeft(static_cast<int>(mainRow.getWidth() * 0.63f));
+            mainRow.removeFromLeft(8);
+            auto mixCol = mainRow;
 
-        macroTitleLabel.setBounds(macroCol.removeFromTop(18));
-        auto endpointsRow = macroCol.removeFromBottom(16);
-        leftEndpointLabel.setBounds(endpointsRow.removeFromLeft(endpointsRow.getWidth() / 2).reduced(6, 0));
-        rightEndpointLabel.setBounds(endpointsRow.reduced(6, 0));
-        macroSlider.setBounds(macroCol.reduced(24, 0));
+            macroTitleLabel.setBounds(macroCol.removeFromTop(18));
+            auto endpointsRow = macroCol.removeFromBottom(16);
+            leftEndpointLabel.setBounds(endpointsRow.removeFromLeft(endpointsRow.getWidth() / 2).reduced(6, 0));
+            rightEndpointLabel.setBounds(endpointsRow.reduced(6, 0));
+            macroSlider.setBounds(macroCol.reduced(24, 0));
 
-        mixLabel.setBounds(mixCol.removeFromTop(18));
-        mixCol.removeFromBottom(14);
-        mixSlider.setBounds(mixCol.reduced(14, 6));
+            mixLabel.setBounds(mixCol.removeFromTop(18));
+            mixCol.removeFromBottom(14);
+            mixSlider.setBounds(mixCol.reduced(14, 6));
+        } else {
+            auto macroCol = mainRow.withSizeKeepingCentre(340, mainRow.getHeight());
+            macroTitleLabel.setBounds(macroCol.removeFromTop(18));
+            auto endpointsRow = macroCol.removeFromBottom(16);
+            leftEndpointLabel.setBounds(endpointsRow.removeFromLeft(endpointsRow.getWidth() / 2).reduced(6, 0));
+            rightEndpointLabel.setBounds(endpointsRow.reduced(6, 0));
+            macroSlider.setBounds(macroCol.reduced(24, 0));
+        }
 
         // Slide-out Edit Drawer
         if (editButton.getToggleState()) {
@@ -257,6 +274,7 @@ private:
     ProcessorType& processor;
     SingleSuiteLookAndFeel lookAndFeel;
     DynamicsScopeVisualizer visualizer;
+    const bool hasMixKnob;
 
     juce::Slider macroSlider;
     juce::Label macroTitleLabel;

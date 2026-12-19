@@ -56,7 +56,6 @@ private:
     SingleSuite::VisualizerFIFO envFIFO;
     SingleSuite::VisualizerFIFO grFIFO;
 
-    juce::SmoothedValue<float> smoothMix;
     juce::SmoothedValue<float> smoothDrive;
     double currentSampleRate = 48000.0;
     float grEnvL = 1.0f;

@@ -21,6 +21,7 @@ RedtailsExpanderAudioProcessorEditor::RedtailsExpanderAudioProcessorEditor(Redta
                         "EXPANSION VOICING",
                         "NATURAL SILENCE",
                         "PUNCHY GROOVE",
+                        false,
                         false)
 {
 }

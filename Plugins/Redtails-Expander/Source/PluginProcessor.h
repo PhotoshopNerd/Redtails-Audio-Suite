@@ -56,7 +56,6 @@ private:
     SingleSuite::VisualizerFIFO envFIFO;
     SingleSuite::VisualizerFIFO grFIFO;
 
-    juce::SmoothedValue<float> smoothMix;
     double currentSampleRate = 48000.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RedtailsExpanderAudioProcessor)

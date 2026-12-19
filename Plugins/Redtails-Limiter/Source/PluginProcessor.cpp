@@ -25,7 +25,6 @@ RedtailsLimiterAudioProcessor::RedtailsLimiterAudioProcessor()
     macroController.initializeAndAttach(apvts);
 
     midiMapper.bindCC(1,  "macro");
-    midiMapper.bindCC(91, "mix");
     midiMapper.bindCC(20, "drive");
     midiMapper.bindCC(21, "ceiling");
     midiMapper.bindCC(22, "lookahead");
@@ -46,9 +45,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout RedtailsLimiterAudioProcesso
     params.push_back(std::make_unique<juce::AudioParameterFloat>(
         "macro", "Transparent Master -> Loud & Dense",
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.30f));
-    params.push_back(std::make_unique<juce::AudioParameterFloat>(
-        "mix", "Dry / Wet Mix",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 1.0f));
     params.push_back(std::make_unique<juce::AudioParameterBool>(
         "drawerOpen", "Edit Drawer", false));
 
@@ -94,9 +90,6 @@ void RedtailsLimiterAudioProcessor::prepareToPlay(double sampleRate, int) {
     lookahead.setDelaySamples(initLaSamp);
     setLatencySamples(initLaSamp);
 
-    smoothMix.reset(sampleRate, 0.015);
-    smoothMix.setCurrentAndTargetValue(apvts.getRawParameterValue("mix")->load());
-
     smoothDrive.reset(sampleRate, 0.020);
     smoothDrive.setCurrentAndTargetValue(SingleSuite::dbToGain(apvts.getRawParameterValue("drive")->load()));
 
@@ -132,7 +125,6 @@ void RedtailsLimiterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffe
         setLatencySamples(targetLaSamp);
     }
 
-    smoothMix.setTargetValue(apvts.getRawParameterValue("mix")->load());
     smoothDrive.setTargetValue(SingleSuite::dbToGain(driveDb));
 
     const float ceilLin = SingleSuite::dbToGain(ceilingDb);
@@ -200,17 +192,12 @@ void RedtailsLimiterAudioProcessor::processBlock(juce::AudioBuffer<float>& buffe
         grEnvR = (reqGainR < grEnvR) ? (reqGainR + atkCoeff * (grEnvR - reqGainR))
                                      : (reqGainR + relCoeff * (grEnvR - reqGainR));
 
-        // Lookahead audio aligns with detector envelope, followed by brickwall ceiling clamp
+        // Lookahead audio aligns with detector envelope, followed by 100% wet brickwall ceiling clamp
         float delL = 0.0f, delR = 0.0f;
         lookahead.process(clippedL, clippedR, delL, delR);
 
-        const float wetL = std::clamp(delL * grEnvL, -ceilLin, ceilLin);
-        const float wetR = std::clamp(delR * grEnvR, -ceilLin, ceilLin);
-
-        // Phase-aligned parallel dry/wet blend against lookahead-aligned signal
-        const float mix = smoothMix.getNextValue();
-        chL[i] = delL + mix * (wetL - delL);
-        chR[i] = delR + mix * (wetR - delR);
+        chL[i] = std::clamp(delL * grEnvL, -ceilLin, ceilLin);
+        chR[i] = std::clamp(delR * grEnvR, -ceilLin, ceilLin);
 
         blockEnvPeak = std::max(blockEnvPeak, std::max(std::abs(chL[i]), std::abs(chR[i])));
         const float instGrDb = SingleSuite::gainToDb(std::min(grEnvL, grEnvR));

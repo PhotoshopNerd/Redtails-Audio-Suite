@@ -21,6 +21,7 @@ RedtailsGateAudioProcessorEditor::RedtailsGateAudioProcessorEditor(RedtailsGateA
                         "GATE CONTOUR",
                         "GENTLE CLEANUP",
                         "TIGHT STACCATO",
+                        false,
                         false)
 {
 }
